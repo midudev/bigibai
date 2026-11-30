@@ -11,7 +11,7 @@ const Tag = active ? 'a' : 'button'
 ---
 
 <Tag
-  href={active ? `/casilla-${day}-diciembre` : undefined}
+  href={active ? `/fabrica?puerta=${day}` : undefined}
   type={active ? undefined : 'button'}
   disabled={!active || undefined}
   class:list={['advent-door', { 'is-open': active, 'is-special': day === CAMPAIGN.totalDays }]}

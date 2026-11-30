@@ -74,7 +74,7 @@ const factoryStates = Object.fromEntries(
         </p>
       </div>
       {experienceEnabled && currentDay > 0 && (
-        <Button size="lg" href={`/casilla-${currentDay}-diciembre`}>
+        <Button size="lg" href={`/fabrica?puerta=${currentDay}`} data-door-day={currentDay}>
           Abrir la puerta de hoy
           <svg
             width="18"
@@ -106,8 +106,17 @@ const factoryStates = Object.fromEntries(
 <script>
   import type { DoorState, Factory } from '@/factory/engine'
 
-  const section = document.getElementById('calendario')
-  if (section) {
+  let activeCleanup: (() => void) | null = null
+
+  const initCalendar = () => {
+    activeCleanup?.()
+    activeCleanup = null
+
+    const section = document.getElementById('calendario')
+    if (!section) return
+
+    const controller = new AbortController()
+    const { signal } = controller
     const bgStage = section.querySelector<HTMLElement>('[data-advent-bg]')
     const canvas = section.querySelector<HTMLCanvasElement>('[data-advent-canvas]')
     const portal = section.querySelector<HTMLElement>('[data-advent-portal]')
@@ -116,6 +125,7 @@ const factoryStates = Object.fromEntries(
 
     let factory: Factory | null = null
     let booting = false
+    let disposed = false
     let warping = false
 
     const readDoorList = (key: string): number[] => {
@@ -143,13 +153,14 @@ const factoryStates = Object.fromEntries(
     const noop = () => {}
 
     const bootBackground = async () => {
-      if (booting || factory || !bgStage || !canvas) return
+      if (disposed || booting || factory || !bgStage || !canvas) return
       const conn = (navigator as { connection?: { saveData?: boolean } }).connection
       if (conn?.saveData) return
       booting = true
       try {
         const { createFactory } = await import('@/factory/engine')
-        factory = await createFactory({
+        if (disposed) return
+        const instance = await createFactory({
           stage: bgStage,
           canvas,
           states: buildStates(),
@@ -168,6 +179,11 @@ const factoryStates = Object.fromEntries(
           onStick: noop,
           onStage: noop,
         })
+        if (disposed) {
+          instance.dispose()
+          return
+        }
+        factory = instance
       } catch {
         // Si WebGL no está disponible o falla, se mantiene el fondo actual sin molestar
       }
@@ -186,7 +202,7 @@ const factoryStates = Object.fromEntries(
     let inRange = false
     let pageReady = document.readyState === 'complete'
     const maybeBoot = () => {
-      if (!inRange || !pageReady || booting || factory) return
+      if (disposed || !inRange || !pageReady || booting || factory) return
       scheduleIdle(() => void bootBackground())
     }
 
@@ -208,80 +224,101 @@ const factoryStates = Object.fromEntries(
           pageReady = true
           maybeBoot()
         },
-        { once: true }
+        { once: true, signal }
       )
     }
 
     // Animación de entrada a la puerta del juego al pulsar una casilla abierta del calendario
     const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms))
 
-    section.addEventListener('click', (event) => {
-      if (warping) {
+    section.addEventListener(
+      'click',
+      (event) => {
+        if (warping) {
+          event.preventDefault()
+          return
+        }
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+          return
+        }
+        const link = (event.target as HTMLElement).closest<HTMLAnchorElement>('a[data-door-day]')
+        if (!link) return
+
+        const day = Number(link.dataset.doorDay)
+        if (!Number.isInteger(day) || day < 1) return
+        if (reducedMotion) return
+
         event.preventDefault()
-        return
-      }
-      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
-        return
-      }
-      const link = (event.target as HTMLElement).closest<HTMLAnchorElement>('a.advent-door[data-door-day]')
-      if (!link) return
+        warping = true
 
-      const day = Number(link.dataset.doorDay)
-      if (!Number.isInteger(day) || day < 1) return
-      if (reducedMotion) return
+        const item = link.closest('li')
+        const rect = link.getBoundingClientRect()
+        const originX = ((rect.left + rect.width / 2) / window.innerWidth) * 100
+        const originY = ((rect.top + rect.height / 2) / window.innerHeight) * 100
 
-      event.preventDefault()
-      warping = true
+        if (portal) {
+          portal.style.setProperty('--portal-x', `${originX}%`)
+          portal.style.setProperty('--portal-y', `${originY}%`)
+        }
+        if (portalLabel) {
+          portalLabel.textContent = `Puerta ${day}`
+        }
 
-      const item = link.closest('li')
-      const rect = link.getBoundingClientRect()
-      const originX = ((rect.left + rect.width / 2) / window.innerWidth) * 100
-      const originY = ((rect.top + rect.height / 2) / window.innerHeight) * 100
+        item?.classList.add('is-entering')
+        section.classList.add('is-warping')
 
-      if (portal) {
-        portal.style.setProperty('--portal-x', `${originX}%`)
-        portal.style.setProperty('--portal-y', `${originY}%`)
-      }
-      if (portalLabel) {
-        portalLabel.textContent = `Puerta ${day}`
-      }
+        const run = async () => {
+          // Deja ver la hoja del calendario abrirse antes de lanzarse hacia la puerta 3D
+          await wait(160)
+          const flyPromise = factory
+            ? Promise.race([factory.flyToDoor(day, 820), wait(920)])
+            : wait(360)
 
-      item?.classList.add('is-entering')
-      section.classList.add('is-warping')
+          window.setTimeout(() => {
+            portal?.classList.add('is-active')
+          }, factory ? 440 : 120)
 
-      const run = async () => {
-        // Deja ver la hoja del calendario abrirse antes de lanzarse hacia la puerta 3D
-        await wait(160)
-        const flyPromise = factory
-          ? Promise.race([factory.flyToDoor(day, 820), wait(920)])
-          : wait(360)
-
-        window.setTimeout(() => {
+          await flyPromise
           portal?.classList.add('is-active')
-        }, factory ? 440 : 120)
+          await wait(280)
+          window.location.href = link.href
+        }
 
-        await flyPromise
-        portal?.classList.add('is-active')
-        await wait(280)
-        window.location.href = link.href
-      }
-
-      void run()
-    })
+        void run()
+      },
+      { signal }
+    )
 
     // Al volver con el botón Atrás (bfcache), restaura el estado visual del calendario
-    window.addEventListener('pageshow', () => {
-      warping = false
-      section.classList.remove('is-warping')
-      portal?.classList.remove('is-active')
-      section.querySelectorAll('.is-entering').forEach((el) => el.classList.remove('is-entering'))
-    })
+    window.addEventListener(
+      'pageshow',
+      () => {
+        warping = false
+        section.classList.remove('is-warping')
+        portal?.classList.remove('is-active')
+        section.querySelectorAll('.is-entering').forEach((el) => el.classList.remove('is-entering'))
+      },
+      { signal }
+    )
 
-    window.addEventListener('pagehide', () => {
+    const cleanup = () => {
+      if (disposed) return
+      disposed = true
+      controller.abort()
+      observer.disconnect()
       factory?.dispose()
       factory = null
-    })
+    }
+
+    window.addEventListener('pagehide', cleanup, { once: true, signal })
+    activeCleanup = cleanup
   }
+
+  document.addEventListener('astro:before-swap', () => {
+    activeCleanup?.()
+    activeCleanup = null
+  })
+  document.addEventListener('astro:page-load', initCalendar)
 </script>
 
 <style>

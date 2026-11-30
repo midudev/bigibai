@@ -2,13 +2,13 @@ import { createClient } from '@/supabase'
 import { type APIRoute } from 'astro'
 import { CAMPAIGN } from '@/data/campaign'
 
-const allowedPaths = ['/dashboard', '/registro', '/']
+const allowedPaths = ['/dashboard', '/registro', '/fabrica', '/']
 const CODE_PATTERN = /^[A-Za-z0-9_-]{16,128}$/
 
 // Función para validar si una ruta es segura
 function isSafeRedirect(path: string): boolean {
-  // Permitir rutas que empiezan con /casilla- (para las casillas del calendario)
-  if (path.startsWith('/casilla-')) {
+  // Permitir rutas de detalle de premios (/premios/1 .. /premios/24)
+  if (/^\/premios\/[1-9]\d?$/.test(path)) {
     return true
   }
   // Permitir rutas explícitamente permitidas

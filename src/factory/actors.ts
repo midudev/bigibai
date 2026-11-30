@@ -425,8 +425,8 @@ const MODEL_BUILDERS = {
   },
   platform: () => {
     const plat = new Voxels(69)
-    // Superficie superior en y = 1 para alinear con el tope de los bloques
-    plat.box(-0.5, 0.35, -0.5, 1, 0.65, 1, 0x2c62b8)
+    // Superficie superior en y = 1 para alinear con el tope de los bloques (0.02 por encima de la base azul para evitar z-fighting)
+    plat.box(-0.5, 0.35, -0.5, 1, 0.63, 1, 0x2c62b8)
     plat.box(-0.46, 0.88, -0.46, 0.92, 0.12, 0.92, 0xf8d02a, flat)
     plat.box(-0.52, 0.25, -0.52, 1.04, 0.18, 1.04, 0xf8b132)
     plat.box(-0.32, 0.05, -0.32, 0.64, 0.2, 0.64, 0x21c7b0, glow)
@@ -435,11 +435,11 @@ const MODEL_BUILDERS = {
   crumble: () => {
     const tile = new Voxels(70)
     // Galleta de barquillo crujiente: se tambalea y cae al pisarla
-    tile.box(-0.5, 0.42, -0.5, 1, 0.58, 1, 0xb5733a)
+    tile.box(-0.5, 0.42, -0.5, 1, 0.56, 1, 0xb5733a)
     tile.box(-0.46, 0.92, -0.46, 0.92, 0.08, 0.92, 0xd99b56, flat)
     tile.box(-0.48, 0.34, -0.48, 0.96, 0.12, 0.96, 0x7a4428)
     tile.box(-0.12, 0.94, -0.48, 0.24, 0.07, 0.96, 0x5a2d1a, flat)
-    tile.box(-0.48, 0.94, -0.12, 0.96, 0.07, 0.24, 0x5a2d1a, flat)
+    tile.box(-0.48, 0.94, -0.12, 0.96, 0.075, 0.24, 0x5a2d1a, flat)
     return tile.build()
   },
   crateTurbo: () => {

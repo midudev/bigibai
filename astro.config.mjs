@@ -8,8 +8,6 @@ import tailwindcss from '@tailwindcss/vite'
 
 import cloudflare from '@astrojs/cloudflare'
 
-import { CAMPAIGN } from './src/data/campaign.ts'
-
 // https://astro.build/config
 export default defineConfig({
   site: 'https://www.bigibai.com',
@@ -20,12 +18,8 @@ export default defineConfig({
   session: false,
   integrations: [
     sitemap({
-      // Las páginas privadas llevan noindex; las casillas son dinámicas y no las detecta solo
+      // Las páginas privadas llevan noindex
       filter: (page) => !/^\/(admin|dashboard)\/?$/.test(new URL(page).pathname),
-      customPages: Array.from(
-        { length: CAMPAIGN.totalDays },
-        (_, i) => `https://www.bigibai.com/casilla-${i + 1}-diciembre`
-      ),
       // Mismas URLs que el canonical: sin barra final
       serialize(item) {
         const url = new URL(item.url)
