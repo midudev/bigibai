@@ -119,7 +119,7 @@ export function buildSanta() {
 }
 
 // El streamer del zulo subterráneo: gafas, barba poblada, cascos gaming y sudadera negra
-export function buildXokas() {
+export function buildZuloStreamer() {
   const v = new Voxels(404)
   const hoodie = 0x1d202b
   const hoodieShade = 0x141620
@@ -184,6 +184,114 @@ export function buildXokas() {
   v.box(-0.26, 1.24, 0.06, 0.03, 0.03, 0.18, frame, flat)
   v.box(-0.23, 1.24, 0.22, 0.14, 0.03, 0.03, frame, flat)
   v.box(-0.11, 1.22, 0.23, 0.05, 0.06, 0.05, 0x2c3040, flat)
+
+  return v.build()
+}
+
+// El streamer del cuarto del sur: camiseta verde y blanca, pelo rizado oscuro, barbita, cascos y saludo relajado
+export function buildSouthStreamer() {
+  const v = new Voxels(405)
+  const shirt = 0x1f7a4c
+  const shirtTrim = 0xf2f4f8
+  const pants = 0x222836
+  const shoe = 0xf0f2f7
+  const skin = 0xf1c29b
+  const hair = 0x241914
+  const beard = 0x2d1f18
+  const frame = 0x161922
+  const accent = 0x3ad67d
+
+  // Zapatillas y piernas
+  for (const x of [-0.22, 0.04]) {
+    v.box(x, 0, -0.11, 0.18, 0.12, 0.28, shoe)
+    v.box(x, 0.12, -0.1, 0.18, 0.42, 0.2, pants)
+  }
+  // Camiseta verde Málaga con franja blanca en el pecho
+  v.box(-0.28, 0.54, -0.16, 0.56, 0.62, 0.32, shirt)
+  v.box(-0.22, 0.78, 0.16, 0.44, 0.12, 0.025, shirtTrim, flat)
+  // Brazos: uno relajado y otro saludando
+  v.box(-0.46, 0.66, -0.1, 0.18, 0.46, 0.2, shirt)
+  v.box(-0.44, 0.56, -0.06, 0.14, 0.12, 0.14, skin, flat)
+  v.box(0.28, 0.86, -0.08, 0.18, 0.38, 0.2, shirt)
+  v.box(0.3, 1.22, -0.04, 0.14, 0.14, 0.14, skin, flat)
+
+  // Cabeza ligeramente más alta y expresiva con pelo rizado oscuro
+  v.box(-0.23, 1.16, -0.2, 0.46, 0.54, 0.4, skin, flat)
+  // Pelo rizado con volumen arriba y a los lados
+  v.box(-0.25, 1.56, -0.22, 0.5, 0.18, 0.44, hair)
+  v.box(-0.2, 1.72, -0.18, 0.4, 0.08, 0.36, hair)
+  v.box(-0.25, 1.34, -0.23, 0.5, 0.24, 0.1, hair)
+  for (const x of [-0.255, 0.205]) v.box(x, 1.38, -0.16, 0.05, 0.2, 0.24, hair)
+  // Barbita recortada y sonrisa amplia
+  v.box(-0.235, 1.14, -0.02, 0.47, 0.14, 0.23, beard)
+  v.box(-0.14, 1.27, 0.2, 0.28, 0.035, 0.03, beard)
+  v.box(-0.1, 1.2, 0.21, 0.2, 0.055, 0.02, 0xffffff, glow)
+  // Ojos expresivos, nariz y cejas
+  v.box(-0.035, 1.34, 0.2, 0.07, 0.08, 0.04, 0xe2ae84, flat)
+  for (const x of [-0.15, 0.05]) {
+    v.box(x, 1.43, 0.205, 0.09, 0.07, 0.02, 0xffffff, flat)
+    v.box(x + 0.025, 1.44, 0.22, 0.045, 0.05, 0.015, 0x1a1514, flat)
+    v.box(x - 0.01, 1.52, 0.205, 0.11, 0.035, 0.025, hair)
+  }
+  // Cascos negros con detalle verde
+  v.box(-0.27, 1.78, -0.05, 0.54, 0.05, 0.1, frame)
+  for (const x of [-0.3, 0.23]) {
+    v.box(x, 1.34, -0.09, 0.07, 0.24, 0.18, frame)
+    v.box(x + (x < 0 ? -0.01 : 0.06), 1.39, -0.05, 0.02, 0.14, 0.1, accent, glow)
+  }
+
+  return v.build()
+}
+
+// El streamer del búnker nevado: sudadera roja y negra, tupé voluminoso, cascos dorados y puño en alto
+export function buildCounterStreamer() {
+  const v = new Voxels(406)
+  const red = 0xd92638
+  const dark = 0x181a24
+  const gold = 0xf8b132
+  const shoe = 0xf0f2f7
+  const skin = 0xf0be95
+  const hair = 0x3b261a
+  const stubble = 0x4f3626
+
+  // Zapatillas con detalle rojo y pantalones deportivos oscuros
+  for (const x of [-0.22, 0.04]) {
+    v.box(x, 0, -0.11, 0.18, 0.12, 0.28, shoe)
+    v.box(x, 0.04, 0.16, 0.18, 0.05, 0.02, red, flat)
+    v.box(x, 0.12, -0.1, 0.18, 0.42, 0.2, dark)
+  }
+  // Sudadera roja gaming con franjas negras y emblema dorado en el pecho
+  v.box(-0.28, 0.54, -0.16, 0.56, 0.62, 0.32, red)
+  v.box(-0.28, 0.54, -0.165, 0.56, 0.14, 0.33, dark)
+  v.box(-0.08, 0.84, 0.165, 0.16, 0.16, 0.025, gold, glow)
+  // Brazos: izquierdo en jarras y derecho en alto celebrando el contador
+  v.box(-0.46, 0.66, -0.1, 0.18, 0.44, 0.2, red)
+  v.box(-0.44, 0.56, -0.06, 0.14, 0.12, 0.14, skin, flat)
+  v.box(0.28, 0.92, -0.08, 0.18, 0.44, 0.2, red)
+  v.box(0.29, 1.36, -0.07, 0.16, 0.16, 0.16, skin, flat)
+
+  // Cabeza con barba muy corta y sonrisa intensa
+  v.box(-0.22, 1.16, -0.2, 0.44, 0.48, 0.4, skin, flat)
+  v.box(-0.225, 1.15, 0.02, 0.45, 0.1, 0.19, stubble)
+  v.box(-0.09, 1.22, 0.205, 0.18, 0.055, 0.02, 0xffffff, glow)
+  // Tupé / pelo castaño oscuro con volumen hacia arriba
+  v.box(-0.23, 1.54, -0.21, 0.46, 0.14, 0.44, hair)
+  v.box(-0.18, 1.66, -0.12, 0.36, 0.1, 0.36, hair)
+  v.box(-0.14, 1.74, -0.02, 0.28, 0.06, 0.26, hair)
+  v.box(-0.23, 1.32, -0.22, 0.46, 0.24, 0.08, hair)
+  // Ojos, nariz y cejas marcadas
+  v.box(-0.03, 1.33, 0.2, 0.06, 0.07, 0.04, 0xdfa77e, flat)
+  for (const x of [-0.15, 0.05]) {
+    v.box(x, 1.41, 0.205, 0.09, 0.065, 0.02, 0xffffff, flat)
+    v.box(x + 0.025, 1.42, 0.22, 0.045, 0.045, 0.015, 0x1a1514, flat)
+    v.box(x - 0.01, 1.49, 0.205, 0.11, 0.035, 0.025, hair)
+  }
+  // Cascos gaming negros con aros dorados brillantes
+  v.box(-0.26, 1.68, -0.16, 0.52, 0.05, 0.08, dark)
+  for (const x of [-0.29, 0.22]) {
+    v.box(x, 1.32, -0.09, 0.07, 0.24, 0.18, dark)
+    v.box(x + (x < 0 ? -0.01 : 0.06), 1.37, -0.05, 0.02, 0.14, 0.1, gold, glow)
+  }
 
   return v.build()
 }

@@ -990,9 +990,23 @@ export function generate() {
   // Alfombra gaming morada en el centro y cama elástica bajo el hueco para poder salir fácil
   fill(51, 1, 77, 55, 1, 81, B.PURPLE)
   set(53, 1, 79, B.BOUNCE)
-  // Tragaluz discreto en el suelo de la plaza (se ve un reflejo tenue y se puede picar para bajar)
+  // Tragaluz en el suelo de la plaza con marco RGB y pistas en la superficie para invitar a picar
   set(53, 6, 79, B.GLASS)
   set(53, 7, 79, B.GLASS)
+  for (const [hx, hz] of [[52, 79], [54, 79], [53, 78], [53, 80]]) set(hx, 7, hz, B.PURPLE)
+  for (const [hx, hz] of [[52, 78], [54, 78], [52, 80], [54, 80]]) set(hx, 7, hz, B.TEAL)
+  // Pequeño rastro de baldosas moradas desde la plaza hacia el tragaluz + moneda encima
+  set(56, 7, 79, B.PURPLE)
+  set(58, 7, 79, B.PURPLE)
+  coin(53, G, 79)
+  // Antena de directo saliendo del subsuelo y pila de tápers dejados junto a la trampilla
+  set(55, G, 77, B.COAL)
+  set(55, G + 1, 77, B.PIPE)
+  set(55, G + 2, 77, B.PIPE)
+  set(55, G + 3, 77, B.TEAL)
+  set(51, G, 77, B.CREAM)
+  set(51, G + 1, 77, B.CREAM)
+  set(51, G, 78, B.WOOD)
   // Escritorio de streaming contra la pared norte con doble monitor brillante
   fill(51, 2, 76, 55, 2, 76, B.COAL)
   set(52, 3, 76, B.TEAL)
@@ -1014,6 +1028,88 @@ export function generate() {
   coin(55, 2, 79)
   coin(53, 2, 81)
 
+  // Habitación secreta subterránea al sureste (junto a la puerta 20): el cuarto del sur
+  fill(84, 1, 101, 92, 6, 109, B.WOOD)
+  fill(85, 2, 102, 91, 5, 108, B.AIR)
+  fill(85, 1, 102, 91, 1, 108, B.PLASTER)
+  // Alfombra verde y blanca en el centro y cama elástica bajo el tragaluz
+  fill(86, 1, 103, 90, 1, 107, B.GREEN)
+  fill(87, 1, 104, 89, 1, 106, B.CREAM)
+  set(88, 1, 105, B.BOUNCE)
+  // Tragaluz verde y dorado en la superficie con pistas ambientales
+  set(88, 6, 105, B.GLASS)
+  set(88, 7, 105, B.GLASS)
+  for (const [hx, hz] of [[87, 105], [89, 105], [88, 104], [88, 106]]) set(hx, 7, hz, B.GREEN)
+  for (const [hx, hz] of [[87, 104], [89, 104], [87, 106], [89, 106]]) set(hx, 7, hz, B.GLOW)
+  set(88, 7, 102, B.GREEN)
+  set(88, 7, 103, B.CREAM)
+  coin(88, G, 105)
+  // Farol de madera cálido y maceta verde junto al tragaluz
+  set(90, G, 103, B.WOOD)
+  set(90, G + 1, 103, B.WOOD)
+  set(90, G + 2, 103, B.GLOW)
+  set(86, G, 103, B.BRICK)
+  set(86, G + 1, 103, B.GREEN)
+  // Escritorio de streaming al norte con monitores y luces cálidas
+  fill(86, 2, 102, 90, 2, 102, B.TIMBER)
+  set(87, 3, 102, B.TEAL)
+  set(89, 3, 102, B.TEAL)
+  set(88, 3, 102, B.GLASS)
+  for (const x of [85, 91]) {
+    set(x, 4, 102, B.GLOW)
+    set(x, 4, 108, B.GLOW)
+    set(x, 3, 105, B.GREEN)
+  }
+  // Sofá acogedor y estantería
+  fill(91, 2, 104, 91, 2, 107, B.RED)
+  fill(85, 2, 107, 85, 3, 108, B.WOOD)
+  set(85, 3, 107, B.GREEN)
+  coin(86, 2, 105)
+  coin(90, 2, 105)
+  coin(88, 2, 107)
+
+  // Habitación secreta subterránea al noreste (zona nevada): el búnker del contador
+  fill(92, 1, 24, 100, 6, 32, B.DARK_STONE)
+  fill(93, 2, 25, 99, 5, 31, B.AIR)
+  fill(93, 1, 25, 99, 1, 31, B.COAL)
+  // Alfombra roja con borde dorado y cama elástica bajo el tragaluz
+  fill(94, 1, 26, 98, 1, 30, B.RED)
+  fill(95, 1, 27, 97, 1, 29, B.GOLD)
+  set(96, 1, 28, B.BOUNCE)
+  // Tragaluz rojo y dorado en la nieve con baliza tipo contador
+  set(96, 6, 28, B.GLASS)
+  set(96, 7, 28, B.GLASS)
+  for (const [hx, hz] of [[95, 28], [97, 28], [96, 27], [96, 29]]) set(hx, 7, hz, B.RED)
+  for (const [hx, hz] of [[95, 27], [97, 27], [95, 29], [97, 29]]) set(hx, 7, hz, B.GLOW)
+  set(96, 7, 31, B.RED)
+  set(96, 7, 33, B.GOLD)
+  coin(96, G, 28)
+  // Pequeña torre contador roja y dorada saliendo de la nieve junto a la trampilla
+  set(98, G, 26, B.COAL)
+  set(98, G + 1, 26, B.RED)
+  set(98, G + 2, 26, B.GOLD)
+  set(98, G + 3, 26, B.GLOW)
+  set(94, G, 26, B.COAL)
+  set(94, G + 1, 26, B.RED)
+  // Escritorio de directo rojo y negro + pedestal con premio dorado en la esquina
+  fill(94, 2, 25, 98, 2, 25, B.COAL)
+  set(95, 3, 25, B.GLOW)
+  set(97, 3, 25, B.GLOW)
+  set(96, 3, 25, B.RED)
+  for (const x of [93, 99]) {
+    set(x, 4, 25, B.GLOW)
+    set(x, 4, 31, B.GLOW)
+    set(x, 3, 28, B.RED)
+  }
+  // Trofeo dorado sobre pedestal y sillón de directo
+  set(93, 2, 30, B.COAL)
+  set(93, 3, 30, B.GOLD)
+  set(93, 4, 30, B.GLOW)
+  fill(99, 2, 29, 99, 3, 30, B.RED)
+  coin(94, 2, 28)
+  coin(98, 2, 28)
+  coin(96, 2, 30)
+
   const spawn = { x: 64.5, y: G, z: 117.5, yaw: 0 }
   fill(64, G, 117, 64, G + 1, 117, B.AIR)
   // Sitios que el motor necesita conocer: secretos y el centro que rodea el avión
@@ -1023,7 +1119,9 @@ export function generate() {
     dragon: [C + 0.5, 9.4, C + 0.5] as Vec3,
     crown: [64.5, 22, 23.5] as Vec3,
     yeti: [110.6, G, 47.5] as Vec3,
-    xokas: [53.5, 2, 77.5] as Vec3,
+    zulo: [53.5, 2, 77.5] as Vec3,
+    cuarto: [88.5, 2, 103.5] as Vec3,
+    contador: [96.5, 2, 26.5] as Vec3,
   }
 
   // Reliquias escondidas: cada una da un punto de nivel

@@ -11,6 +11,7 @@ import {
   Data3DTexture,
   DataArrayTexture,
   DepthTexture,
+  DoubleSide,
   EdgesGeometry,
   Fog,
   InstancedMesh,
@@ -46,7 +47,7 @@ import type { Object3D } from 'three'
 import { B, BELT, BLOCKS, D, G, H, LOOT, W, at, beltPoint, buildProps, buildSkin, generate, type DoorSlot } from './world'
 import { buildLeaf, buildPorches, paintBadges, twinklePhases } from './doors'
 import { buildDecor } from './decor'
-import { buildGalletin, buildSanta, buildXokas, buildYeti, galletinAt, type GalletinPose } from './eggs'
+import { buildCounterStreamer, buildGalletin, buildSanta, buildSouthStreamer, buildYeti, buildZuloStreamer, galletinAt, type GalletinPose } from './eggs'
 import { Voxels, mulberry32 } from './voxels'
 import { DAMAGE, SPEED_STEP, STRENGTH_STEP, shieldTime, type PlayerStats } from './stats'
 import type { StageDef, StageKind, Weapon } from './stages'
@@ -59,7 +60,7 @@ import type { EmoteId, LocalPose, RemotePeer } from './multiplayer'
 const FIELD = { x: 48, y: 20, z: 48, hx: 9.5, hz: 15 }
 
 export type DoorState = 'locked' | 'unlocked' | 'today' | 'opened' | 'done'
-export type SecretId = 'plane' | 'vat' | 'ibai' | 'crown' | 'dragon' | 'disco' | 'galletin' | 'yeti' | 'xokas'
+export type SecretId = 'plane' | 'vat' | 'ibai' | 'crown' | 'dragon' | 'disco' | 'galletin' | 'yeti' | 'zulo' | 'cuarto' | 'contador'
 export type SoundName =
   | StageSound
   | 'break'
@@ -2011,6 +2012,104 @@ export async function createFactory(opts: FactoryOptions) {
     portals.visible = pos.length > 0 && !stage
   }
 
+  // Haz de luz vertical sobre la siguiente puerta pendiente de completar para guiar al jugador
+  const beaconGeo = (() => {
+    const segs = 12
+    const height = 56
+    const pos: number[] = []
+    const norm: number[] = []
+    const uv: number[] = []
+    const core: number[] = []
+    const idx: number[] = []
+    const addCone = (rBot: number, rTop: number, isCore: number) => {
+      const base = pos.length / 3
+      for (let i = 0; i <= segs; i++) {
+        const u = i / segs
+        const a = u * Math.PI * 2
+        const c = Math.cos(a)
+        const s = Math.sin(a)
+        pos.push(c * rBot, 0, s * rBot, c * rTop, height, s * rTop)
+        norm.push(c, 0, s, c, 0, s)
+        uv.push(u, 0, u, 1)
+        core.push(isCore, isCore)
+      }
+      for (let i = 0; i < segs; i++) {
+        const k = base + i * 2
+        idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3)
+      }
+    }
+    addCone(0.38, 0.52, 1)
+    addCone(1.2, 1.85, 0)
+    const g = new BufferGeometry()
+    g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3))
+    g.setAttribute('normal', new BufferAttribute(new Float32Array(norm), 3))
+    g.setAttribute('uv', new BufferAttribute(new Float32Array(uv), 2))
+    g.setAttribute('aCore', new BufferAttribute(new Float32Array(core), 1))
+    g.setIndex(idx)
+    return g
+  })()
+  const beaconMat = new ShaderMaterial({
+    uniforms: { uTime: skyUniforms.uTime, uMove: { value: reducedMotion ? 0 : 1 } },
+    transparent: true,
+    depthWrite: false,
+    blending: AdditiveBlending,
+    side: DoubleSide,
+    vertexShader: `
+      attribute float aCore;
+      varying vec2 vUv;
+      varying float vCore;
+      varying float vRim;
+      void main() {
+        vUv = uv;
+        vCore = aCore;
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vec3 n = normalize(normalMatrix * normal);
+        vec3 viewDir = normalize(-mvPos.xyz);
+        vRim = abs(dot(n, viewDir));
+        gl_Position = projectionMatrix * mvPos;
+      }`,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uMove;
+      varying vec2 vUv;
+      varying float vCore;
+      varying float vRim;
+      void main() {
+        float t = uTime * uMove;
+        float edge = pow(vRim, mix(1.7, 1.1, vCore));
+        float baseFade = smoothstep(0.0, 0.035, vUv.y);
+        float topFade = pow(1.0 - vUv.y, mix(1.45, 1.25, vCore));
+        float pulse = 0.88 + 0.12 * sin(t * 2.2);
+        float bands = 0.84 + 0.16 * sin(vUv.y * 28.0 - t * 3.5);
+        float alpha = edge * baseFade * topFade * pulse * bands * mix(0.24, 0.5, vCore);
+        vec3 col = mix(vec3(0.98, 0.70, 0.22), vec3(1.0, 0.95, 0.76), vCore * 0.85 + (1.0 - vUv.y) * 0.15);
+        gl_FragColor = vec4(col, alpha);
+        #include <colorspace_fragment>
+      }`,
+  })
+  const beacon = new Mesh(beaconGeo, beaconMat)
+  beacon.frustumCulled = false
+  beacon.renderOrder = 2
+  beacon.visible = false
+  scene.add(beacon)
+  disposables.push(beaconGeo, beaconMat)
+  let hasBeacon = false
+  const updateBeacon = () => {
+    let target: DoorSlot | null = null
+    if (!preview) {
+      for (const slot of slots) {
+        const st = states[slot.day] ?? 'locked'
+        if (st === 'locked' || st === 'done') continue
+        if (!target || slot.day < target.day) target = slot
+      }
+    }
+    hasBeacon = target !== null
+    if (target) {
+      beacon.position.set(target.cx + target.nx * 0.65, target.y, target.cz + target.nz * 0.65)
+    }
+    beacon.visible = hasBeacon && !stage
+  }
+
   // Medallones con el número de cada puerta, todos en una sola malla. El de hoy late y lanza destellos
   const BADGES = slots.length
   const numGeo = new BufferGeometry()
@@ -2103,6 +2202,7 @@ export async function createFactory(opts: FactoryOptions) {
     paintDoor(i)
   })
   buildPortals()
+  updateBeacon()
   const bootX = save?.p?.length === 5 && save.p.every(Number.isFinite) ? save.p[0] : world.spawn.x
   const bootZ = save?.p?.length === 5 && save.p.every(Number.isFinite) ? save.p[2] : world.spawn.z
   rebuildWorld(undefined, true, [bootX, bootZ])
@@ -2226,24 +2326,32 @@ export async function createFactory(opts: FactoryOptions) {
       }
   if (skin) scene.add(peers.group)
   // Secretos que se mueven: Galletín recorre la aldea a saltos, un yeti vive en el iglú y un streamer en el zulo subterráneo
-  const eggGeos = [buildGalletin(), buildYeti(), buildSanta(), buildXokas()]
+  const eggGeos = [buildGalletin(), buildYeti(), buildSanta(), buildZuloStreamer(), buildSouthStreamer(), buildCounterStreamer()]
   const galletin = castShadow(moving(new Group()))
   galletin.add(castShadow(new Mesh(eggGeos[0], matProp)))
   galletin.children[0].position.y = -0.55
   const yeti = castShadow(moving(new Group()))
   yeti.add(castShadow(new Mesh(eggGeos[1], matProp)))
   yeti.position.set(SPOT.yeti[0], SPOT.yeti[1], SPOT.yeti[2])
-  const xokas = castShadow(moving(new Group()))
-  xokas.add(castShadow(new Mesh(eggGeos[3], matProp)))
-  xokas.position.set(SPOT.xokas[0], SPOT.xokas[1], SPOT.xokas[2])
-  xokas.rotation.y = Math.PI
+  const makeStreamer = (geo: BufferGeometry, spot: readonly [number, number, number]) => {
+    const group = castShadow(moving(new Group()))
+    group.add(castShadow(new Mesh(geo, matProp)))
+    group.position.set(spot[0], spot[1], spot[2])
+    group.rotation.y = Math.PI
+    return group
+  }
+  const streamers: { id: SecretId; group: Group; spot: readonly [number, number, number]; burstRgb: [number, number, number] }[] = [
+    { id: 'zulo', group: makeStreamer(eggGeos[3], SPOT.zulo), spot: SPOT.zulo, burstRgb: [0.6, 0.36, 0.9] },
+    { id: 'cuarto', group: makeStreamer(eggGeos[4], SPOT.cuarto), spot: SPOT.cuarto, burstRgb: [0.22, 0.84, 0.49] },
+    { id: 'contador', group: makeStreamer(eggGeos[5], SPOT.contador), spot: SPOT.contador, burstRgb: [0.95, 0.32, 0.24] },
+  ]
   // Papá Noel junto a la próxima puerta en abrirse, con bocadillo 3D de cuenta atrás
   const santa = castShadow(moving(new Group()))
   const santaBody = castShadow(new Mesh(eggGeos[2], matProp))
   santa.add(santaBody)
   const santaCanvas = document.createElement('canvas')
-  santaCanvas.width = 416
-  santaCanvas.height = 112
+  santaCanvas.width = 512
+  santaCanvas.height = 144
   const santaCtx = santaCanvas.getContext('2d')!
   const santaTex = new CanvasTexture(santaCanvas)
   santaTex.colorSpace = SRGBColorSpace
@@ -2252,8 +2360,10 @@ export async function createFactory(opts: FactoryOptions) {
   const santaBubbleMat = new SpriteMaterial({ map: santaTex, transparent: true, depthWrite: false })
   const santaBubble = new Sprite(santaBubbleMat)
   santaBubble.layers.disable(SHADOW_LAYER)
-  santaBubble.position.set(0, 2.48, 0)
-  santaBubble.scale.set(3.2, 0.86, 1)
+  const SANTA_BUBBLE_W = 3.55
+  const SANTA_BUBBLE_H = (SANTA_BUBBLE_W * santaCanvas.height) / santaCanvas.width
+  santaBubble.position.set(0, 2.54, 0)
+  santaBubble.scale.set(SANTA_BUBBLE_W, SANTA_BUBBLE_H, 1)
   santaBubble.renderOrder = 5
   santa.add(santaBubble)
   santa.visible = false
@@ -2266,6 +2376,7 @@ export async function createFactory(opts: FactoryOptions) {
   let santaCooldown = 0
   let santaLastDay = -1
   let santaLastSec = -1
+  let santaFontReady = false
   const santaBase = new Vector3(0, -100, 0)
   const santaTapPos = new Vector3(0, -100, 0)
 
@@ -2280,43 +2391,109 @@ export async function createFactory(opts: FactoryOptions) {
   }
   const paintSantaBubble = (day: number, ms: number) => {
     const sec = ms > 0 ? Math.ceil(ms / 1000) : 0
-    if (day === santaLastDay && sec === santaLastSec) return
+    const fontLoaded = document.fonts?.check('16px "Pixel"') ?? true
+    if (day === santaLastDay && sec === santaLastSec && fontLoaded === santaFontReady) return
     santaLastDay = day
     santaLastSec = sec
+    santaFontReady = fontLoaded
+
     const w = santaCanvas.width
     const h = santaCanvas.height
+    const cx = w / 2
     santaCtx.clearRect(0, 0, w, h)
-    const bx = 10
-    const by = 6
-    const bw = w - 20
-    const bh = 84
-    // Bocadillo pixel-art festivo con rabillo apuntando a Papá Noel
+    santaCtx.imageSmoothingEnabled = false
+
+    const font = '16px "Pixel", monospace'
+    santaCtx.font = font
+    const title = `¡Jo, jo, jo! Puerta ${day}`
+    const prefix = 'Abre en '
+    const clock = ms > 0 ? formatSantaTime(ms) : ''
+    const readyText = '¡Ya casi se abre!'
+    const titleW = Math.ceil(santaCtx.measureText(title).width)
+    const prefixW = ms > 0 ? santaCtx.measureText(prefix).width : 0
+    const clockW = ms > 0 ? santaCtx.measureText(clock).width : 0
+    const subW = Math.ceil(ms > 0 ? prefixW + clockW : santaCtx.measureText(readyText).width)
+
+    const maxBw = w - 24
+    const bw = Math.min(maxBw, Math.max(360, Math.ceil((Math.max(titleW, subW + 32) + 56) / 8) * 8))
+    const bh = 104
+    const bx = (w - bw) / 2
+    const by = 8
+
+    // Bocadillo pixel-art festivo con esquinas biseladas y rabillo apuntando a Papá Noel
+    santaCtx.fillStyle = '#06143a'
+    santaCtx.fillRect(bx + 4, by, bw - 8, bh)
+    santaCtx.fillRect(bx, by + 4, bw, bh - 8)
+
+    // Cuerpo crema con sombreado inferior suave
     santaCtx.fillStyle = '#fff7e6'
-    santaCtx.fillRect(bx, by, bw, bh)
+    santaCtx.fillRect(bx + 4, by + 4, bw - 8, bh - 8)
+    santaCtx.fillStyle = '#efe0c2'
+    santaCtx.fillRect(bx + 4, by + bh - 12, bw - 8, 8)
+
+    // Cenefa superior navideña (rojo Papá Noel + remate dorado)
     santaCtx.fillStyle = '#c8323c'
     santaCtx.fillRect(bx + 4, by + 4, bw - 8, 8)
-    santaCtx.strokeStyle = '#06143a'
-    santaCtx.lineWidth = 4
-    santaCtx.strokeRect(bx + 2, by + 2, bw - 4, bh - 4)
-    // Rabillo inferior centrado
-    santaCtx.fillStyle = '#fff7e6'
-    santaCtx.fillRect(w / 2 - 10, by + bh - 4, 20, 12)
-    santaCtx.fillRect(w / 2 - 6, by + bh + 6, 12, 8)
-    santaCtx.fillStyle = '#06143a'
-    santaCtx.fillRect(w / 2 - 14, by + bh - 2, 4, 10)
-    santaCtx.fillRect(w / 2 + 10, by + bh - 2, 4, 10)
-    santaCtx.fillRect(w / 2 - 10, by + bh + 6, 4, 8)
-    santaCtx.fillRect(w / 2 + 6, by + bh + 6, 4, 8)
-    santaCtx.fillRect(w / 2 - 6, by + bh + 12, 12, 4)
+    santaCtx.fillStyle = '#f8b132'
+    santaCtx.fillRect(bx + 4, by + 12, bw - 8, 4)
 
+    // Rabillo inferior centrado (alineado a rejilla de 4 px)
+    santaCtx.fillStyle = '#efe0c2'
+    santaCtx.fillRect(cx - 8, by + bh - 4, 16, 8)
+    santaCtx.fillStyle = '#fff7e6'
+    santaCtx.fillRect(cx - 4, by + bh + 4, 8, 8)
+    santaCtx.fillStyle = '#06143a'
+    santaCtx.fillRect(cx - 12, by + bh - 4, 4, 8)
+    santaCtx.fillRect(cx + 8, by + bh - 4, 4, 8)
+    santaCtx.fillRect(cx - 8, by + bh + 4, 4, 8)
+    santaCtx.fillRect(cx + 4, by + bh + 4, 4, 8)
+    santaCtx.fillRect(cx - 4, by + bh + 12, 8, 4)
+
+    // Línea 1: saludo y número de puerta
+    const maxTextW = bw - 36
+    santaCtx.font = font
     santaCtx.textAlign = 'center'
     santaCtx.textBaseline = 'middle'
-    santaCtx.font = 'bold 20px "Pixel", monospace'
+    santaCtx.fillStyle = '#f0d9b5'
+    santaCtx.fillText(title, cx, by + 36, maxTextW)
     santaCtx.fillStyle = '#c8323c'
-    santaCtx.fillText(`¡Jo, jo, jo! Puerta ${day}`, w / 2, by + 34)
-    santaCtx.font = 'bold 22px "Pixel", monospace'
+    santaCtx.fillText(title, cx, by + 34, maxTextW)
+
+    // Línea 2: pastilla azul marino con la cuenta atrás en dorado
+    const pillW = Math.min(bw - 28, Math.max(240, Math.ceil((subW + 32) / 8) * 8))
+    const pillH = 36
+    const pillX = cx - pillW / 2
+    const pillY = by + 52
     santaCtx.fillStyle = '#06143a'
-    santaCtx.fillText(ms > 0 ? `Abre en ${formatSantaTime(ms)}` : '¡Ya casi se abre!', w / 2, by + 64)
+    santaCtx.fillRect(pillX + 4, pillY, pillW - 8, pillH)
+    santaCtx.fillRect(pillX, pillY + 4, pillW, pillH - 8)
+    santaCtx.fillStyle = '#102454'
+    santaCtx.fillRect(pillX + 4, pillY + 4, pillW - 8, pillH - 8)
+    santaCtx.fillStyle = '#1b3878'
+    santaCtx.fillRect(pillX + 4, pillY + 4, pillW - 8, 4)
+
+    const pillCy = pillY + pillH / 2 + 1
+    const maxPillTextW = pillW - 20
+    if (ms > 0) {
+      const totalW = prefixW + clockW
+      if (totalW <= maxPillTextW) {
+        const startX = Math.round(cx - totalW / 2)
+        santaCtx.textAlign = 'left'
+        santaCtx.fillStyle = '#fff7e6'
+        santaCtx.fillText(prefix, startX, pillCy)
+        santaCtx.fillStyle = '#ffd97a'
+        santaCtx.fillText(clock, startX + prefixW, pillCy)
+      } else {
+        santaCtx.textAlign = 'center'
+        santaCtx.fillStyle = '#ffd97a'
+        santaCtx.fillText(`${prefix}${clock}`, cx, pillCy, maxPillTextW)
+      }
+    } else {
+      santaCtx.textAlign = 'center'
+      santaCtx.fillStyle = '#ffd97a'
+      santaCtx.fillText(readyText, cx, pillCy, maxPillTextW)
+    }
+
     santaTex.needsUpdate = true
   }
   const santaAnchor = (slot: DoorSlot) => {
@@ -2377,7 +2554,7 @@ export async function createFactory(opts: FactoryOptions) {
     return y
   }
 
-  const hubObjects: Object3D[] = [doorBatch, porches, decor, bulbs, portals, numbers, propBatch, figures, galletin, yeti, xokas, santa, peers.group]
+  const hubObjects: Object3D[] = [doorBatch, porches, decor, bulbs, portals, beacon, numbers, propBatch, figures, galletin, yeti, ...streamers.map((s) => s.group), santa, peers.group]
 
   // Sombras de contacto: un disco pixelado bajo cada personaje, todos en una sola malla
   const BLOBS = 96
@@ -2813,6 +2990,7 @@ export async function createFactory(opts: FactoryOptions) {
     syncDoorCell(i)
     doorGoal[i] = isOpen(day) ? OPEN_ANGLE : 0
     buildPortals()
+  updateBeacon()
   }
   const tapDoor = (i: number) => {
     const { day } = slots[i]
@@ -3011,6 +3189,7 @@ export async function createFactory(opts: FactoryOptions) {
     hubGlows.visible = true
     for (const obj of hubObjects) obj.visible = true
     if (!portalGeo.index?.count) portals.visible = false
+    if (!hasBeacon) beacon.visible = false
     blobStage = 0
     updateSky()
     shadowDirty = true
@@ -3053,15 +3232,15 @@ export async function createFactory(opts: FactoryOptions) {
   const spots = [
     { pos: plane.position, r: 3, far: 200, tap: () => trigger('plane') },
     { pos: galletin.position, r: 0.9, far: 25, tap: () => trigger('galletin') },
-    {
-      pos: new Vector3(SPOT.xokas[0], SPOT.xokas[1] + 0.95, SPOT.xokas[2]),
+    ...streamers.map((s) => ({
+      pos: new Vector3(s.spot[0], s.spot[1] + 0.95, s.spot[2]),
       r: 0.95,
       far: 12,
       tap: () => {
-        burst(SPOT.xokas[0] - 0.5, SPOT.xokas[1] + 1.1, SPOT.xokas[2] - 0.5, 0.6, 0.36, 0.9, 14)
-        trigger('xokas')
+        burst(s.spot[0] - 0.5, s.spot[1] + 1.1, s.spot[2] - 0.5, s.burstRgb[0], s.burstRgb[1], s.burstRgb[2], 14)
+        trigger(s.id)
       },
-    },
+    })),
     { pos: santaTapPos, r: 1.1, far: 18, tap: () => talkSanta() },
     {
       pos: new Vector3(SPOT.ibai[0], SPOT.ibai[1] + 2.8, SPOT.ibai[2]),
@@ -3330,17 +3509,34 @@ export async function createFactory(opts: FactoryOptions) {
   const onContextLost = (e: Event) => e.preventDefault()
 
   let baseFov = 70
+  let readyEmitted = false
+  let flyState: {
+    day: number
+    doorIndex: number
+    openedDoor: boolean
+    startPos: Vector3
+    startLook: Vector3
+    midPos: Vector3
+    midLook: Vector3
+    endPos: Vector3
+    endLook: Vector3
+    elapsed: number
+    duration: number
+    resolve: () => void
+  } | null = null
   const resize = () => {
     width = root.clientWidth || 1
     height = root.clientHeight || 1
     renderer.setSize(width, height, false)
     camera.aspect = width / height
     baseFov = camera.aspect < 1 ? 82 : 70
-    camera.fov = baseFov
+    if (!flyState) camera.fov = baseFov
     camera.updateProjectionMatrix()
     const half = Math.tan((baseFov * Math.PI) / 360)
     shipDist = Math.max(FIELD.hz / half, FIELD.hx / (half * camera.aspect)) * 1.1
     snowMat.uniforms.uScale.value = height * dpr
+    // Evita el fotograma en negro al redimensionar el canvas (p. ej. al pasar a pantalla completa)
+    if (readyEmitted) renderer.render(scene, camera)
   }
   const resizeObserver = new ResizeObserver(resize)
   resizeObserver.observe(root)
@@ -3631,16 +3827,6 @@ export async function createFactory(opts: FactoryOptions) {
   const tourLook = new Vector3()
   const flyPos = new Vector3()
   const flyLook = new Vector3()
-  let flyState: {
-    startPos: Vector3
-    startLook: Vector3
-    endPos: Vector3
-    endLook: Vector3
-    elapsed: number
-    duration: number
-    resolve: () => void
-  } | null = null
-  let readyEmitted = false
 
   // Bucle
   const point = { x: 0, z: 0 }
@@ -3733,14 +3919,38 @@ export async function createFactory(opts: FactoryOptions) {
       if (flyState) {
         flyState.elapsed += dt
         const raw = Math.min(1, flyState.elapsed / flyState.duration)
-        const ease = raw < 0.5 ? 4 * raw * raw * raw : 1 - Math.pow(-2 * raw + 2, 3) / 2
-        flyPos.lerpVectors(flyState.startPos, flyState.endPos, ease)
-        flyPos.y += Math.sin(raw * Math.PI) * 5.5
-        flyLook.lerpVectors(flyState.startLook, flyState.endLook, ease)
+        // Al acercarse, la puerta 3D se abre de par en par y aparece su portal interior
+        if (!flyState.openedDoor && raw >= 0.36) {
+          flyState.openedDoor = true
+          const state = states[flyState.day] ?? 'locked'
+          if (state !== 'locked') {
+            doorGoal[flyState.doorIndex] = OPEN_ANGLE
+            if (state !== 'opened' && state !== 'done') {
+              states[flyState.day] = 'opened'
+              buildPortals()
+            }
+          }
+        }
+        const SPLIT = 0.68
+        if (raw < SPLIT) {
+          // Fase 1: descenso en arco cinematográfico hasta quedar frente a la puerta
+          const u = raw / SPLIT
+          const ease = u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2
+          flyPos.lerpVectors(flyState.startPos, flyState.midPos, ease)
+          flyPos.y += Math.sin(u * Math.PI) * 4.5
+          flyLook.lerpVectors(flyState.startLook, flyState.midLook, ease)
+        } else {
+          // Fase 2: empuje directo atravesando la puerta abierta hacia el portal
+          const u = (raw - SPLIT) / (1 - SPLIT)
+          const ease = u * u
+          flyPos.lerpVectors(flyState.midPos, flyState.endPos, ease)
+          flyLook.lerpVectors(flyState.midLook, flyState.endLook, ease)
+        }
         camera.position.copy(flyPos)
         camera.lookAt(flyLook)
         pos.set(flyPos.x, Math.max(G, flyPos.y - 4), flyPos.z)
-        const targetFov = baseFov + Math.pow(raw, 2.2) * 28
+        const warpT = raw < SPLIT ? 0 : (raw - SPLIT) / (1 - SPLIT)
+        const targetFov = baseFov + Math.pow(warpT, 1.8) * 26
         if (Math.abs(targetFov - camera.fov) > 0.05) {
           camera.fov = targetFov
           camera.updateProjectionMatrix()
@@ -4010,17 +4220,20 @@ export async function createFactory(opts: FactoryOptions) {
       yeti.position.y = SPOT.yeti[1] + (near && !reducedMotion ? Math.abs(Math.sin(time * 6)) * 0.3 : 0)
       yeti.scale.set(1.1, 1.1 * (1 + Math.sin(time * 2) * 0.03), 1.1)
 
-      // El streamer del zulo subterráneo: streameando frente a los monitores hasta que bajas y se gira a darte la chapa
-      const inZulo = Math.hypot(pos.x - SPOT.xokas[0], pos.z - SPOT.xokas[2]) < 5.2 && pos.y < G - 1.5
-      if (inZulo) triggerOnce('xokas')
-      const xokasTargetYaw = inZulo ? Math.atan2(pos.x - SPOT.xokas[0], pos.z - SPOT.xokas[2]) : Math.PI
-      let xDiff = ((xokasTargetYaw - xokas.rotation.y + Math.PI) % (Math.PI * 2)) - Math.PI
-      if (xDiff < -Math.PI) xDiff += Math.PI * 2
-      xokas.rotation.y += xDiff * Math.min(1, dt * 8)
-      const xHop = !reducedMotion && inZulo ? Math.abs(Math.sin(time * 8.5)) * 0.14 : 0
-      xokas.position.y = SPOT.xokas[1] + xHop
-      xokas.scale.set(1.06, 1.06 * (1 + Math.sin(time * (inZulo ? 10 : 3.5)) * (inZulo ? 0.045 : 0.02)), 1.06)
-      blob(SPOT.xokas[0], SPOT.xokas[1], SPOT.xokas[2], 0.5)
+      // Streamers escondidos en sus habitaciones subterráneas: streameando frente a los monitores hasta que bajas
+      for (let i = 0; i < streamers.length; i++) {
+        const s = streamers[i]
+        const inRoom = Math.hypot(pos.x - s.spot[0], pos.z - s.spot[2]) < 5.2 && pos.y < G - 1.5
+        if (inRoom) triggerOnce(s.id)
+        const targetYaw = inRoom ? Math.atan2(pos.x - s.spot[0], pos.z - s.spot[2]) : Math.PI
+        let sDiff = ((targetYaw - s.group.rotation.y + Math.PI) % (Math.PI * 2)) - Math.PI
+        if (sDiff < -Math.PI) sDiff += Math.PI * 2
+        s.group.rotation.y += sDiff * Math.min(1, dt * 8)
+        const sHop = !reducedMotion && inRoom ? Math.abs(Math.sin(time * 8.5 + i)) * 0.14 : 0
+        s.group.position.y = s.spot[1] + sHop
+        s.group.scale.set(1.06, 1.06 * (1 + Math.sin(time * (inRoom ? 10 : 3.5) + i) * (inRoom ? 0.045 : 0.02)), 1.06)
+        blob(s.spot[0], s.spot[1], s.spot[2], 0.5)
+      }
 
       // Papá Noel junto a la próxima puerta en abrirse: saluda y cuenta cuánto falta
       santa.visible = santaDay > 0
@@ -4044,9 +4257,9 @@ export async function createFactory(opts: FactoryOptions) {
         const remaining = Math.max(0, santaUnlockAt - Date.now())
         paintSantaBubble(santaDay, remaining)
         santaBubble.visible = dist < 22
-        santaBubble.position.y = 2.48 + (reducedMotion ? 0 : Math.sin(time * 2.5) * 0.06)
+        santaBubble.position.y = 2.54 + (reducedMotion ? 0 : Math.sin(time * 2.5) * 0.06)
         const bScale = talking ? 1.08 : 1
-        santaBubble.scale.set(3.2 * bScale, 0.86 * bScale, 1)
+        santaBubble.scale.set(SANTA_BUBBLE_W * bScale, SANTA_BUBBLE_H * bScale, 1)
       }
 
       const dragonY = SPOT.dragon[1] + Math.sin(time * 1.4) * 0.3
@@ -4163,27 +4376,47 @@ export async function createFactory(opts: FactoryOptions) {
       if (i === undefined || stage || warp > 0) return
       faceDoor(slots[i])
     },
-    flyToDoor(day: number, durationMs = 850): Promise<void> {
+    async enterDoor(day: number): Promise<boolean> {
+      const i = byDay.get(day)
+      if (i === undefined || preview || stage || warp > 0) return false
+      const state = states[day] ?? 'locked'
+      if (state === 'locked') return false
+      if (state !== 'opened' && state !== 'done') {
+        states[day] = 'opened'
+        doorGoal[i] = OPEN_ANGLE
+        doorAngle[i] = OPEN_ANGLE
+        buildPortals()
+      }
+      await enterStage(day)
+      return true
+    },
+    flyToDoor(day: number, durationMs = 1080): Promise<void> {
       const i = byDay.get(day)
       if (i === undefined || !preview) return Promise.resolve()
       const slot = slots[i]
-      if ((states[day] ?? 'locked') !== 'locked') doorGoal[i] = OPEN_ANGLE
       onScreen = true
       sync()
       const startPos = camera.position.clone()
       const startLook = flyState ? flyLook.clone() : tourLook.clone()
-      const dist = 1.6 + slot.w * 0.35
-      const endPos = new Vector3(slot.cx + slot.nx * dist, slot.y + EYE + 0.15, slot.cz + slot.nz * dist)
-      const endLook = new Vector3(slot.cx - slot.nx * 1.2, slot.y + slot.h * 0.52, slot.cz - slot.nz * 1.2)
+      const midDist = 3.2 + slot.w * 0.35
+      const midPos = new Vector3(slot.cx + slot.nx * midDist, slot.y + EYE + 0.2, slot.cz + slot.nz * midDist)
+      const midLook = new Vector3(slot.cx - slot.nx * 0.8, slot.y + slot.h * 0.5, slot.cz - slot.nz * 0.8)
+      const endPos = new Vector3(slot.cx - slot.nx * 0.9, slot.y + EYE - 0.05, slot.cz - slot.nz * 0.9)
+      const endLook = new Vector3(slot.cx - slot.nx * 4.5, slot.y + slot.h * 0.5, slot.cz - slot.nz * 4.5)
       return new Promise((resolve) => {
         if (flyState) flyState.resolve()
         flyState = {
+          day,
+          doorIndex: i,
+          openedDoor: false,
           startPos,
           startLook,
+          midPos,
+          midLook,
           endPos,
           endLook,
           elapsed: 0,
-          duration: Math.max(0.25, durationMs / 1000),
+          duration: Math.max(0.4, durationMs / 1000),
           resolve,
         }
       })

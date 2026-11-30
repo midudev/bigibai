@@ -15,13 +15,13 @@
   },
   "dependencies": {
     "@astrojs/cloudflare": "14.4.9",
-    "@astrojs/sitemap": "3.7.4",
+    "@astrojs/sitemap": "3.7.6",
     "@supabase/ssr": "0.12.7",
-    "@supabase/supabase-js": "2.118.0",
-    "@tailwindcss/vite": "4.3.3",
+    "@supabase/supabase-js": "2.120.0",
+    "@tailwindcss/vite": "4.3.5",
     "astro": "7.4.13",
     "canvas-confetti": "1.9.4",
-    "tailwindcss": "4.3.3",
+    "tailwindcss": "4.3.5",
     "three": "^0.187.0",
     "tippy.js": "6.3.7"
   },
@@ -29,6 +29,6 @@
     "@types/canvas-confetti": "1.9.0",
     "@types/three": "^0.187.0",
     "typescript": "7.0.2",
-    "wrangler": "4.168.0"
+    "wrangler": "4.169.1"
   }
 }

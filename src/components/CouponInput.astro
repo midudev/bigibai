@@ -12,6 +12,7 @@ const { registrationClosesAt } = CAMPAIGN
 <form id="coupon-form" class="space-y-5">
   <input type="hidden" id="coupon-value" name="coupon" required />
   <CodeInput />
+  <div id="coupon-turnstile-widget" class="turnstile-widget"></div>
   <Button type="submit" variant="brand" size="xl" class="coupon-submit w-full">
     <TicketIcon id="coupon-submit-icon" aria-hidden="true" />
     <svg
@@ -105,11 +106,13 @@ const { registrationClosesAt } = CAMPAIGN
 <script>
   import { throwConfetti } from '@/utils/confetti'
   import { showNotice } from '@/components/ui/feedback'
+  import { createCaptcha } from '@/utils/turnstile'
 
   document.addEventListener('astro:page-load', () => {
     const couponForm = document.getElementById('coupon-form') as HTMLFormElement | null
     if (!couponForm || couponForm.dataset.ready) return
     couponForm.dataset.ready = 'true'
+    const captcha = createCaptcha(couponForm.querySelector<HTMLElement>('#coupon-turnstile-widget')!)
     const couponInputs = document.querySelectorAll('.coupon-input') as NodeListOf<HTMLInputElement>
     const hiddenInput = document.getElementById('coupon-value') as HTMLInputElement
     const headerParticipationCount = document.getElementById(
@@ -215,17 +218,31 @@ const { registrationClosesAt } = CAMPAIGN
         }
 
         setLoading(true)
+        let usedCaptchaToken = false
         try {
+          const captchaToken = await captcha.getToken()
+          if (!captchaToken) {
+            showMessage(
+              'No hemos podido comprobar que no eres un robot. Recarga la página e inténtalo de nuevo.',
+              true,
+              false
+            )
+            return
+          }
+          usedCaptchaToken = true
+
           // Importar actions dinámicamente
           const { actions } = await import('astro:actions')
 
           // Llamar a la action
           const { data, error } = await actions.validateCoupon({
             coupon: couponValue,
+            captchaToken,
           })
 
           if (error) {
-            showMessage(error.message || 'Error al validar el cupón', true)
+            const isAbuseError = error.code === 'TOO_MANY_REQUESTS' || error.code === 'FORBIDDEN'
+            showMessage(error.message || 'Error al validar el cupón', true, !isAbuseError)
           } else if (data) {
             showMessage(data.message || '¡Cupón validado correctamente!', false)
             throwConfetti()
@@ -278,6 +295,8 @@ const { registrationClosesAt } = CAMPAIGN
           console.error('Error al validar el cupón:', error)
           showMessage('Error al validar el cupón. Por favor, inténtalo de nuevo.', true)
         } finally {
+          // Cada token de Turnstile sirve una sola vez: pedimos otro si ya se consumió
+          if (usedCaptchaToken) captcha.reset()
           setLoading(false)
         }
       })
@@ -295,15 +314,19 @@ const { registrationClosesAt } = CAMPAIGN
     }
 
     // Función para mostrar mensajes
-    function showMessage(text: string, isError = false) {
+    function showMessage(text: string, isError = false, showHelp = isError) {
       if (!messageContainer) return
       showNotice(messageContainer, text, isError ? 'error' : 'success')
-      showErrorHelp(isError)
+      showErrorHelp(showHelp)
     }
   })
 </script>
 
 <style>
+  .turnstile-widget {
+    display: flex;
+    justify-content: center;
+  }
   #coupon-form :global(.coupon-submit) {
     transition:
       background 0.15s,

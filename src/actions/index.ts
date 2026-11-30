@@ -17,6 +17,34 @@ function getClientIp(ctx: ActionAPIContext): string {
   return ctx.request.headers.get('cf-connecting-ip') || ctx.clientAddress || 'unknown'
 }
 
+// En IPv6 un mismo cliente suele disponer de un bloque /64 completo: agrupamos por prefijo /64
+// para que rotar la parte de host no reinicie el contador de rate limit
+function getRateLimitIpKey(ip: string): string {
+  const clean = ip.trim().toLowerCase().split('%')[0]
+  if (!clean.includes(':')) return clean
+
+  // IPv4 mapeada en IPv6 (::ffff:192.0.2.1)
+  if (clean.startsWith('::ffff:') && clean.includes('.')) {
+    return clean.slice(7)
+  }
+
+  const halves = clean.split('::')
+  if (halves.length > 2) return clean
+
+  const left = halves[0] ? halves[0].split(':') : []
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : []
+  const missing = 8 - (left.length + right.length)
+  if (missing < 0 || (halves.length === 1 && missing !== 0)) return clean
+
+  const groups = [...left, ...Array<string>(missing).fill('0'), ...right]
+  if (groups.length !== 8) return clean
+
+  return `${groups
+    .slice(0, 4)
+    .map((group) => group.padStart(4, '0'))
+    .join(':')}::/64`
+}
+
 async function assertAchievementRateLimit(userId: string) {
   if (await checkRateLimit('achievementUser', userId)) return
   console.warn('[RATE_LIMIT_BLOCK_ACHIEVEMENT]', { userId })
@@ -39,6 +67,7 @@ export const server = {
       }
 
       const ip = getClientIp(ctx)
+      const rateLimitIp = getRateLimitIpKey(ip)
 
       const rateLimited = (bucket: 'email' | 'ip') => {
         console.warn('[RATE_LIMIT_BLOCK_MAGIC_LINK]', { bucket, ip })
@@ -48,7 +77,7 @@ export const server = {
       // La IP se cuenta antes del CAPTCHA (cada validación es una petición a Cloudflare) y el email
       // después: si no, cualquiera podría dejar sin enlace a otra persona pidiendo uno para su email
       // cada minuto, sin resolver el desafío
-      if (!(await checkRateLimit('magicLinkIp', ip))) throw rateLimited('ip')
+      if (!(await checkRateLimit('magicLinkIp', rateLimitIp))) throw rateLimited('ip')
 
       if (!(await verifyTurnstile(captchaToken, ip))) {
         throw new ActionError({
@@ -116,8 +145,10 @@ export const server = {
         .trim()
         .min(1, 'El código del cupón no puede estar vacío')
         .max(15, 'El código del cupón es demasiado largo'),
+      // Token de Turnstile (src/services/turnstile.ts)
+      captchaToken: z.string().min(1).max(2048),
     }),
-    async handler({ coupon }, ctx) {
+    async handler({ coupon, captchaToken }, ctx) {
       // El periodo de registro lo marca la configuración de la campaña (src/data/campaign.ts)
       const phase = getCampaignPhase(ctx.locals.now)
 
@@ -141,10 +172,11 @@ export const server = {
       }
 
       const ip = getClientIp(ctx)
+      const rateLimitIp = getRateLimitIpKey(ip)
 
-      // Rate limiting para validación de cupones (por IP y por usuario)
+      // Rate limiting para validación de cupones (por IP y por usuario), antes del CAPTCHA
       const [byIp, byUser] = await Promise.all([
-        checkRateLimit('couponIp', ip),
+        checkRateLimit('couponIp', rateLimitIp),
         checkRateLimit('couponUser', user.id),
       ])
 
@@ -159,13 +191,21 @@ export const server = {
         })
       }
 
-      // Normalizar y validar formato del cupón
+      // Normalizar y validar formato del cupón antes de llamar a Cloudflare Turnstile
       const normalizedCoupon = normalizeCoupon(coupon)
 
       if (!isValidCouponFormat(normalizedCoupon)) {
         throw new ActionError({
           code: 'BAD_REQUEST',
           message: 'El formato del cupón debe ser XXXX-XXXX-XXXX (solo letras y números)',
+        })
+      }
+
+      if (!(await verifyTurnstile(captchaToken, ip))) {
+        throw new ActionError({
+          code: 'FORBIDDEN',
+          message:
+            'No hemos podido comprobar que no eres un robot. Recarga la página e inténtalo de nuevo.',
         })
       }
 

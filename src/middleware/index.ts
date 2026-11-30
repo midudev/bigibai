@@ -2,6 +2,7 @@ import { defineMiddleware, sequence } from 'astro:middleware'
 import type { APIContext } from 'astro'
 import type { JwtPayload } from '@supabase/supabase-js'
 import { createClient } from '@/supabase'
+import { isAdmin } from '@/utils/admin'
 
 const protectedRoutes = ['/dashboard', '/admin']
 const redirectRoutes = ['/registro']
@@ -118,7 +119,7 @@ const auth = defineMiddleware(async (context, next) => {
   const { pathname } = context.url
 
   context.locals.now = new Date()
-  context.locals.unlockAllDoors = resolveUnlockAllDoors(context)
+  context.locals.unlockAllDoors = false
 
   // Skip auth check para rutas que no lo necesitan
   if (shouldSkipAuth(pathname)) {
@@ -143,6 +144,11 @@ const auth = defineMiddleware(async (context, next) => {
   const user = claims
     ? { id: claims.sub, email: claims.email, user_metadata: claims.user_metadata ?? {} }
     : null
+
+  // Solo los administradores pueden desbloquear todas las puertas con ?abrir
+  if (isAdmin(user?.id)) {
+    context.locals.unlockAllDoors = resolveUnlockAllDoors(context)
+  }
 
   // Verificar si es una ruta protegida (incluye rutas que empiezan con /admin)
   const isProtectedRoute = protectedRoutes.includes(pathname)
