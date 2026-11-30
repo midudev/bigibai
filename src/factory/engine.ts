@@ -43,10 +43,10 @@ import {
   WebGLRenderTarget,
 } from 'three'
 import type { Object3D } from 'three'
-import { B, BELT, BLOCKS, D, H, LOOT, W, at, beltPoint, buildProps, buildSkin, generate, type DoorSlot } from './world'
+import { B, BELT, BLOCKS, D, G, H, LOOT, W, at, beltPoint, buildProps, buildSkin, generate, type DoorSlot } from './world'
 import { buildLeaf, buildPorches, paintBadges, twinklePhases } from './doors'
 import { buildDecor } from './decor'
-import { buildGalletin, buildYeti, galletinAt, type GalletinPose } from './eggs'
+import { buildGalletin, buildSanta, buildYeti, galletinAt, type GalletinPose } from './eggs'
 import { mulberry32 } from './voxels'
 import { DAMAGE, SPEED_STEP, STRENGTH_STEP, shieldTime, type PlayerStats } from './stats'
 import { FIELD, buildStage, type StageDef, type StageKind, type Weapon } from './stages'
@@ -90,11 +90,17 @@ export interface FactoryOptions {
   canvas: HTMLCanvasElement
   states: Record<number, DoorState>
   reducedMotion: boolean
+  // Modo fondo interactivo de portada: cámara en recorrido automático, sin controles ni guardado
+  preview?: boolean
   // Hora local forzada (0-24) para probar el ciclo de día y noche
   hour?: number
   stats: PlayerStats
   // Reliquias ya recogidas
   relics: number[]
+  // Próxima puerta en abrirse (para colocar a Papá Noel junto a ella)
+  nextDoor?: { day: number; unlockAt: number } | null
+  onReady?: () => void
+  onSantaTalk?: (day: number, remainingMs: number) => void
   onRelic: (index: number) => void
   onDoor: (day: number, state: DoorState) => void
   onSecret: (id: SecretId) => void
@@ -387,6 +393,7 @@ function readSave(): Save | null {
 
 export async function createFactory(opts: FactoryOptions) {
   const { stage: root, canvas, reducedMotion } = opts
+  const preview = Boolean(opts.preview)
   const states = { ...opts.states }
   let stats = { ...opts.stats }
 
@@ -397,7 +404,10 @@ export async function createFactory(opts: FactoryOptions) {
     isMobile &&
     ((navigator.hardwareConcurrency || 4) <= 4 ||
       ((navigator as { deviceMemory?: number }).deviceMemory ?? 4) <= 4)
-  const maxDpr = Math.min(window.devicePixelRatio || 1, isMobile ? (lowEnd ? 1.25 : 1.5) : 2)
+  const maxDpr = Math.min(
+    window.devicePixelRatio || 1,
+    preview ? (isMobile ? 1 : 1.25) : isMobile ? (lowEnd ? 1.25 : 1.5) : 2
+  )
   let dpr = maxDpr
   const renderer = new WebGLRenderer({
     canvas,
@@ -430,7 +440,7 @@ export async function createFactory(opts: FactoryOptions) {
   const ambient = { value: new Color(1, 1, 1) }
   const lampBase = new Color(0, 0, 0)
   const lamp = { value: new Color(0, 0, 0) }
-  const shadowSize = isMobile ? (lowEnd ? 512 : 768) : 2048
+  const shadowSize = preview ? (isMobile ? 512 : 1024) : isMobile ? (lowEnd ? 512 : 768) : 2048
   // RedFormat (R8, 1 byte/px en vez de RGBA8 4 bytes/px) y sin mipmaps: ahorra 12 MB de VRAM
   const shadowTarget = new WebGLRenderTarget(shadowSize, shadowSize, {
     format: RedFormat,
@@ -689,7 +699,7 @@ export async function createFactory(opts: FactoryOptions) {
   const hubBlocks = world.blocks
   const SPOT = world.spots
   const original = hubBlocks.slice()
-  const save = readSave()
+  const save = preview ? null : readSave()
   const edits = new Map<number, number>()
   if (save) {
     for (let i = 0; i < save.edits.length; i += 2) {
@@ -2165,14 +2175,142 @@ export async function createFactory(opts: FactoryOptions) {
   const peers = createPeersRenderer({ skin, matProp, castShadow, reducedMotion: opts.reducedMotion })
   scene.add(peers.group)
   // Secretos que se mueven: Galletín recorre la aldea a saltos y un yeti bebé espera dentro del iglú
-  const eggGeos = [buildGalletin(), buildYeti()]
+  const eggGeos = [buildGalletin(), buildYeti(), buildSanta()]
   const galletin = castShadow(moving(new Group()))
   galletin.add(castShadow(new Mesh(eggGeos[0], matProp)))
   galletin.children[0].position.y = -0.55
   const yeti = castShadow(moving(new Group()))
   yeti.add(castShadow(new Mesh(eggGeos[1], matProp)))
   yeti.position.set(SPOT.yeti[0], SPOT.yeti[1], SPOT.yeti[2])
-  disposables.push(...eggGeos)
+  // Papá Noel junto a la próxima puerta en abrirse, con bocadillo 3D de cuenta atrás
+  const santa = castShadow(moving(new Group()))
+  const santaBody = castShadow(new Mesh(eggGeos[2], matProp))
+  santa.add(santaBody)
+  const santaCanvas = document.createElement('canvas')
+  santaCanvas.width = 416
+  santaCanvas.height = 112
+  const santaCtx = santaCanvas.getContext('2d')!
+  const santaTex = new CanvasTexture(santaCanvas)
+  santaTex.colorSpace = SRGBColorSpace
+  santaTex.magFilter = NearestFilter
+  santaTex.minFilter = NearestFilter
+  const santaBubbleMat = new SpriteMaterial({ map: santaTex, transparent: true, depthWrite: false })
+  const santaBubble = new Sprite(santaBubbleMat)
+  santaBubble.layers.disable(SHADOW_LAYER)
+  santaBubble.position.set(0, 2.48, 0)
+  santaBubble.scale.set(3.2, 0.86, 1)
+  santaBubble.renderOrder = 5
+  santa.add(santaBubble)
+  santa.visible = false
+  disposables.push(...eggGeos, santaTex, santaBubbleMat)
+
+  let santaDay = 0
+  let santaUnlockAt = 0
+  let santaBaseYaw = 0
+  let santaTalkTimer = 0
+  let santaCooldown = 0
+  let santaLastLabel = ''
+  const santaBase = new Vector3(0, -100, 0)
+  const santaTapPos = new Vector3(0, -100, 0)
+
+  const formatSantaTime = (ms: number) => {
+    const s = Math.max(0, Math.ceil(ms / 1000))
+    const d = Math.floor(s / 86400)
+    const h = Math.floor((s % 86400) / 3600)
+    const m = Math.floor((s % 3600) / 60)
+    const sec = s % 60
+    const clock = [h, m, sec].map((n) => String(n).padStart(2, '0')).join(':')
+    return d > 0 ? `${d}d ${clock}` : clock
+  }
+  const paintSantaBubble = (day: number, ms: number) => {
+    const label = ms > 0 ? `${day}|${formatSantaTime(ms)}` : `${day}|0`
+    if (label === santaLastLabel) return
+    santaLastLabel = label
+    const w = santaCanvas.width
+    const h = santaCanvas.height
+    santaCtx.clearRect(0, 0, w, h)
+    const bx = 10
+    const by = 6
+    const bw = w - 20
+    const bh = 84
+    // Bocadillo pixel-art festivo con rabillo apuntando a Papá Noel
+    santaCtx.fillStyle = '#fff7e6'
+    santaCtx.fillRect(bx, by, bw, bh)
+    santaCtx.fillStyle = '#c8323c'
+    santaCtx.fillRect(bx + 4, by + 4, bw - 8, 8)
+    santaCtx.strokeStyle = '#06143a'
+    santaCtx.lineWidth = 4
+    santaCtx.strokeRect(bx + 2, by + 2, bw - 4, bh - 4)
+    // Rabillo inferior centrado
+    santaCtx.fillStyle = '#fff7e6'
+    santaCtx.fillRect(w / 2 - 10, by + bh - 4, 20, 12)
+    santaCtx.fillRect(w / 2 - 6, by + bh + 6, 12, 8)
+    santaCtx.fillStyle = '#06143a'
+    santaCtx.fillRect(w / 2 - 14, by + bh - 2, 4, 10)
+    santaCtx.fillRect(w / 2 + 10, by + bh - 2, 4, 10)
+    santaCtx.fillRect(w / 2 - 10, by + bh + 6, 4, 8)
+    santaCtx.fillRect(w / 2 + 6, by + bh + 6, 4, 8)
+    santaCtx.fillRect(w / 2 - 6, by + bh + 12, 12, 4)
+
+    santaCtx.textAlign = 'center'
+    santaCtx.textBaseline = 'middle'
+    santaCtx.font = 'bold 20px "Pixel", monospace'
+    santaCtx.fillStyle = '#c8323c'
+    santaCtx.fillText(`¡Jo, jo, jo! Puerta ${day}`, w / 2, by + 34)
+    santaCtx.font = 'bold 22px "Pixel", monospace'
+    santaCtx.fillStyle = '#06143a'
+    santaCtx.fillText(ms > 0 ? `Abre en ${formatSantaTime(ms)}` : '¡Ya casi se abre!', w / 2, by + 64)
+    santaTex.needsUpdate = true
+  }
+  const santaAnchor = (slot: DoorSlot) => {
+    const tx = -slot.nz
+    const tz = slot.nx
+    const clearSpot = (x: number, y: number, z: number) => {
+      const ix = Math.floor(x)
+      const iz = Math.floor(z)
+      return isSolid(get(ix, y - 1, iz)) && !isSolid(get(ix, y, iz)) && !isSolid(get(ix, y + 1, iz))
+    }
+    const candidates: [number, number][] = [
+      [slot.w / 2 + 1.15, 1.3],
+      [-(slot.w / 2 + 1.15), 1.3],
+      [slot.w / 2 + 1.55, 1.7],
+      [-(slot.w / 2 + 1.55), 1.7],
+      [slot.w / 2 + 0.9, 2.0],
+      [-(slot.w / 2 + 0.9), 2.0],
+      [0, 2.2],
+    ]
+    for (const [along, out] of candidates) {
+      const x = slot.cx + tx * along + slot.nx * out
+      const z = slot.cz + tz * along + slot.nz * out
+      if (clearSpot(x, slot.y, z)) return { x, y: slot.y, z }
+    }
+    return { x: slot.cx + tx * (slot.w / 2 + 1.15) + slot.nx * 1.4, y: slot.y, z: slot.cz + tz * (slot.w / 2 + 1.15) + slot.nz * 1.4 }
+  }
+  const setNextDoor = (next: { day: number; unlockAt: number } | null) => {
+    if (!next || !byDay.has(next.day)) {
+      santaDay = 0
+      santaUnlockAt = 0
+      santa.visible = false
+      santaBase.set(0, -100, 0)
+      santaTapPos.set(0, -100, 0)
+      return
+    }
+    const slot = slots[byDay.get(next.day)!]
+    const spot = santaAnchor(slot)
+    santaDay = next.day
+    santaUnlockAt = next.unlockAt
+    santaBaseYaw = slot.angle
+    santaBase.set(spot.x, spot.y, spot.z)
+    santaTapPos.set(spot.x, spot.y + 1.0, spot.z)
+    santa.position.copy(santaBase)
+    santa.rotation.y = santaBaseYaw
+    santaLastLabel = ''
+    santaCooldown = 0
+    paintSantaBubble(santaDay, Math.max(0, santaUnlockAt - Date.now()))
+    santa.visible = !stage
+  }
+  setNextDoor(opts.nextDoor ?? null)
+
   const galletinPose: GalletinPose = { x: 0, z: 0, yaw: 0, hop: 0, flip: 0, size: 0 }
   // Suelo bajo Galletín: el de la isla, o lo que alguien haya puesto encima
   const groundAt = (x: number, z: number) => {
@@ -2181,7 +2319,7 @@ export async function createFactory(opts: FactoryOptions) {
     return y
   }
 
-  const hubObjects: Object3D[] = [doorBatch, porches, decor, bulbs, portals, numbers, propBatch, figures, galletin, yeti, peers.group]
+  const hubObjects: Object3D[] = [doorBatch, porches, decor, bulbs, portals, numbers, propBatch, figures, galletin, yeti, santa, peers.group]
 
   // Sombras de contacto: un disco pixelado bajo cada personaje, todos en una sola malla
   const BLOBS = 96
@@ -2425,7 +2563,7 @@ export async function createFactory(opts: FactoryOptions) {
   let wiped = false
   const spot = [pos.x, pos.y, pos.z, yaw, pitch]
   const persist = () => {
-    if (wiped) return
+    if (wiped || preview) return
     if (!stage) spot.splice(0, 5, pos.x, pos.y, pos.z, yaw, pitch)
     const flat: number[] = []
     for (const [index, type] of edits) flat.push(index, type)
@@ -2810,9 +2948,18 @@ export async function createFactory(opts: FactoryOptions) {
     once.add(id)
     trigger(id)
   }
+  const talkSanta = () => {
+    if (!santaDay) return
+    santaTalkTimer = 1.6
+    santaCooldown = 12
+    const remaining = Math.max(0, santaUnlockAt - Date.now())
+    burst(santaBase.x - 0.5, santaBase.y + 1.1, santaBase.z - 0.5, 0.96, 0.72, 0.2, 10)
+    opts.onSantaTalk?.(santaDay, remaining)
+  }
   const spots = [
     { pos: plane.position, r: 3, far: 200, tap: () => trigger('plane') },
     { pos: galletin.position, r: 0.9, far: 25, tap: () => trigger('galletin') },
+    { pos: santaTapPos, r: 1.1, far: 18, tap: () => talkSanta() },
     {
       pos: new Vector3(SPOT.ibai[0], SPOT.ibai[1] + 2.8, SPOT.ibai[2]),
       r: 2.2,
@@ -3135,7 +3282,8 @@ export async function createFactory(opts: FactoryOptions) {
     if (inLiquid && !wasLiquid) opts.onSound('splash')
     // En táctil se corre llevando la palanca a tope hacia delante
     const sprint = f > 0 && (keys.has('ShiftLeft') || !!bot?.run || (stick.y > 0.92 && Math.abs(stick.x) < 0.5))
-    const speed = inLiquid ? 2.6 : (sprint ? 7 : 4.8) * (1 + stats.speed * SPEED_STEP)
+    const turbo = !!(stage && !stage.over && 'boost' in stage.run && stage.run.boost())
+    const speed = inLiquid ? 2.6 : (sprint ? 7 : 4.8) * (1 + stats.speed * SPEED_STEP) * (turbo ? 1.35 : 1)
     const sin = Math.sin(yaw)
     const cos = Math.cos(yaw)
     const grip = Math.min(1, dt * (onGround || inLiquid ? 14 : 4.5))
@@ -3156,7 +3304,7 @@ export async function createFactory(opts: FactoryOptions) {
       vel.y = Math.max(-40, vel.y - 28 * dt)
       // Un instante de margen tras dejar el borde: los saltos de plataforma perdonan un poco
       if (jump && sinceGround < 0.12 && vel.y <= 0.01) {
-        vel.y = 8.7
+        vel.y = turbo ? 9.4 : 8.7
         sinceGround = 1
         opts.onSound('jump')
       }
@@ -3202,6 +3350,9 @@ export async function createFactory(opts: FactoryOptions) {
     } else {
       pos.y = Math.floor(wantY + TALL) - TALL - 0.001
       vel.y = 0
+    }
+    if (!onGround && stage && 'ride' in stage.run && stage.run.ride(pos, vel, HALF)) {
+      onGround = true
     }
     sinceGround = onGround ? 0 : sinceGround + dt
 
@@ -3316,8 +3467,8 @@ export async function createFactory(opts: FactoryOptions) {
     sunCam.position.copy(focus).addScaledVector(sunDir, SHADOW_REACH)
     sunCam.updateMatrixWorld()
 
-    const ghost = !avatar.visible
-    avatar.visible = true
+    const ghost = !preview && !avatar.visible
+    if (ghost) avatar.visible = true
     scene.overrideMaterial = shadowMat
     renderer.setRenderTarget(shadowTarget)
     renderer.render(scene, sunCam)
@@ -3326,6 +3477,61 @@ export async function createFactory(opts: FactoryOptions) {
     if (ghost) avatar.visible = false
     light.uShadowMatrix.value.multiplyMatrices(shadowBias, sunCam.projectionMatrix).multiply(sunCam.matrixWorldInverse)
   }
+
+  // Recorrido automático de cámara para el fondo de la portada y vuelo directo hacia una puerta
+  const TOUR_POINTS: readonly [number, number, number, number, number, number][] = [
+    [64, 17, 108, 64, 12.5, 64],
+    [94, 21.5, 96, 78, 15, 76],
+    [116, 20, 74, 96, 12, 76],
+    [92, 24.5, 38, 64, 13, 64],
+    [36, 21, 44, 64, 12.5, 64],
+    [32, 17.5, 84, 64, 13, 64],
+  ]
+  const catmull = (p0: number, p1: number, p2: number, p3: number, t: number) => {
+    const t2 = t * t
+    const t3 = t2 * t
+    return (
+      0.5 *
+      (2 * p1 +
+        (-p0 + p2) * t +
+        (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
+        (-p0 + 3 * p1 - 3 * p2 + p3) * t3)
+    )
+  }
+  const sampleTour = (progress: number, outPos: Vector3, outLook: Vector3) => {
+    const n = TOUR_POINTS.length
+    const scaled = (((progress % 1) + 1) % 1) * n
+    const i1 = Math.floor(scaled) % n
+    const f = scaled - Math.floor(scaled)
+    const p0 = TOUR_POINTS[(i1 - 1 + n) % n]
+    const p1 = TOUR_POINTS[i1]
+    const p2 = TOUR_POINTS[(i1 + 1) % n]
+    const p3 = TOUR_POINTS[(i1 + 2) % n]
+    outPos.set(
+      catmull(p0[0], p1[0], p2[0], p3[0], f),
+      catmull(p0[1], p1[1], p2[1], p3[1], f),
+      catmull(p0[2], p1[2], p2[2], p3[2], f)
+    )
+    outLook.set(
+      catmull(p0[3], p1[3], p2[3], p3[3], f),
+      catmull(p0[4], p1[4], p2[4], p3[4], f),
+      catmull(p0[5], p1[5], p2[5], p3[5], f)
+    )
+  }
+  const tourPos = new Vector3()
+  const tourLook = new Vector3()
+  const flyPos = new Vector3()
+  const flyLook = new Vector3()
+  let flyState: {
+    startPos: Vector3
+    startLook: Vector3
+    endPos: Vector3
+    endLook: Vector3
+    elapsed: number
+    duration: number
+    resolve: () => void
+  } | null = null
+  let readyEmitted = false
 
   // Bucle
   const point = { x: 0, z: 0 }
@@ -3337,7 +3543,7 @@ export async function createFactory(opts: FactoryOptions) {
   let skyClock = 0
 
   const frame = (now: number) => {
-    if (paused && isMobile && now - lastPausedRender < 48) {
+    if (paused && isMobile && !flyState && now - lastPausedRender < 48) {
       last = now
       return
     }
@@ -3407,40 +3613,73 @@ export async function createFactory(opts: FactoryOptions) {
       }
     }
 
-    // Cámara con balanceo al andar, sacudidas y un poco más de campo de visión al correr
-    stride += speedNow * dt * (reducedMotion ? 0 : 1)
-    shake = Math.max(0, shake - dt * 1.8)
-    const bob = Math.sin(stride * 1.9) * 0.035
-    const jolt = reducedMotion ? 0 : shake * 0.3
-    camera.position.set(
-      pos.x + (Math.random() - 0.5) * jolt,
-      pos.y + EYE + bob + (Math.random() - 0.5) * jolt,
-      pos.z + (Math.random() - 0.5) * jolt
-    )
-    camera.rotation.set(pitch, yaw, 0)
     const space = flying()
-    if (space) {
+    let bob = 0
+    if (preview) {
+      if (flyState) {
+        flyState.elapsed += dt
+        const raw = Math.min(1, flyState.elapsed / flyState.duration)
+        const ease = raw < 0.5 ? 4 * raw * raw * raw : 1 - Math.pow(-2 * raw + 2, 3) / 2
+        flyPos.lerpVectors(flyState.startPos, flyState.endPos, ease)
+        flyPos.y += Math.sin(raw * Math.PI) * 5.5
+        flyLook.lerpVectors(flyState.startLook, flyState.endLook, ease)
+        camera.position.copy(flyPos)
+        camera.lookAt(flyLook)
+        pos.set(flyPos.x, Math.max(G, flyPos.y - 4), flyPos.z)
+        const targetFov = baseFov + Math.pow(raw, 2.2) * 28
+        if (Math.abs(targetFov - camera.fov) > 0.05) {
+          camera.fov = targetFov
+          camera.updateProjectionMatrix()
+        }
+        if (raw >= 1) {
+          const doneFly = flyState.resolve
+          flyState = null
+          doneFly()
+        }
+      } else {
+        const progress = reducedMotion ? 0.04 : (time * 0.018) % 1
+        sampleTour(progress, tourPos, tourLook)
+        camera.position.copy(tourPos)
+        camera.lookAt(tourLook)
+        pos.set(tourPos.x, G, tourPos.z)
+      }
+      avatar.visible = false
+      hand.visible = false
+    } else {
+      // Cámara con balanceo al andar, sacudidas y un poco más de campo de visión al correr
+      stride += speedNow * dt * (reducedMotion ? 0 : 1)
+      shake = Math.max(0, shake - dt * 1.8)
+      bob = Math.sin(stride * 1.9) * 0.035
+      const jolt = reducedMotion ? 0 : shake * 0.3
       camera.position.set(
-        FIELD.x + (Math.random() - 0.5) * jolt * 3,
-        FIELD.y + shipDist,
-        FIELD.z + shipDist * 0.1 + (Math.random() - 0.5) * jolt * 3
+        pos.x + (Math.random() - 0.5) * jolt,
+        pos.y + EYE + bob + (Math.random() - 0.5) * jolt,
+        pos.z + (Math.random() - 0.5) * jolt
       )
-      camera.rotation.set(-Math.PI / 2 + 0.1, 0, 0)
-    } else if (view) {
-      // La cámara se aleja del jugador hasta donde le dejen los bloques
-      lookDir(camDir).multiplyScalar(view === 1 ? -1 : 1)
-      p.set(pos.x, pos.y + EYE + 0.15, pos.z)
-      const room = raycast(p, camDir, CAM_DIST + 0.4) ? Math.max(0.2, hit.dist - 0.4) : CAM_DIST
-      camDist = room < camDist ? room : camDist + (room - camDist) * Math.min(1, dt * 6)
-      camera.position.addScaledVector(camDir, camDist)
-      camera.position.y += 0.15 - bob
-      if (view === 2) camera.rotation.set(-pitch, yaw + Math.PI, 0)
-    }
-    avatar.visible = !space && view > 0 && camDist > 0.9
-    const fov = baseFov + (speedNow > 5.5 ? 7 : 0) + (warp > 0 ? (0.5 - warp) * 70 : 0)
-    if (Math.abs(fov - camera.fov) > 0.05) {
-      camera.fov += (fov - camera.fov) * Math.min(1, dt * 8)
-      camera.updateProjectionMatrix()
+      camera.rotation.set(pitch, yaw, 0)
+      if (space) {
+        camera.position.set(
+          FIELD.x + (Math.random() - 0.5) * jolt * 3,
+          FIELD.y + shipDist,
+          FIELD.z + shipDist * 0.1 + (Math.random() - 0.5) * jolt * 3
+        )
+        camera.rotation.set(-Math.PI / 2 + 0.1, 0, 0)
+      } else if (view) {
+        // La cámara se aleja del jugador hasta donde le dejen los bloques
+        lookDir(camDir).multiplyScalar(view === 1 ? -1 : 1)
+        p.set(pos.x, pos.y + EYE + 0.15, pos.z)
+        const room = raycast(p, camDir, CAM_DIST + 0.4) ? Math.max(0.2, hit.dist - 0.4) : CAM_DIST
+        camDist = room < camDist ? room : camDist + (room - camDist) * Math.min(1, dt * 6)
+        camera.position.addScaledVector(camDir, camDist)
+        camera.position.y += 0.15 - bob
+        if (view === 2) camera.rotation.set(-pitch, yaw + Math.PI, 0)
+      }
+      avatar.visible = !space && view > 0 && camDist > 0.9
+      const fov = baseFov + (speedNow > 5.5 ? 7 : 0) + (warp > 0 ? (0.5 - warp) * 70 : 0)
+      if (Math.abs(fov - camera.fov) > 0.05) {
+        camera.fov += (fov - camera.fov) * Math.min(1, dt * 8)
+        camera.updateProjectionMatrix()
+      }
     }
 
     // Mano: golpe de espada, retroceso del lanzabolas o gesto de picar
@@ -3449,7 +3688,7 @@ export async function createFactory(opts: FactoryOptions) {
     const sway = Math.sin(stride * 0.95) * 0.012
     const weapon = stage?.def.weapon
     // También en primera persona solo si proyecta sombra
-    if (!space && (avatar.visible || shadows)) {
+    if (!preview && !space && (avatar.visible || shadows)) {
       const moveSpeed = Math.hypot(vel.x, vel.z)
       const goal = onGround ? Math.min(1, moveSpeed / 4.8) : inLiquid ? 0.5 : 0.35
       gait += (goal - gait) * Math.min(1, dt * 10)
@@ -3493,18 +3732,20 @@ export async function createFactory(opts: FactoryOptions) {
         if (selfEmoteTimer <= 0) selfEmote = null
       }
     }
-    if (weapon === 'sword') {
-      hand.position.set(0.4 - arc * 0.3 + sway, -0.36 + bob * 0.4, -0.7)
-      hand.rotation.set(-0.35 - arc * 1.5, -0.2, -0.35 + arc * 0.9)
-      hand.scale.setScalar(0.6)
-    } else if (weapon === 'snow') {
-      hand.position.set(0.3 + sway, -0.26 + bob * 0.4, -0.5 + arc * 0.09)
-      hand.rotation.set(arc * 0.2, 0.1, 0)
-      hand.scale.setScalar(0.7)
-    } else {
-      hand.position.set(0.42 + sway, -0.4 + bob * 0.4 - arc * 0.12, -0.72 - arc * 0.15)
-      hand.rotation.set(0.25 - arc * 0.8, 0.7, 0.08)
-      hand.scale.setScalar(0.15)
+    if (!preview) {
+      if (weapon === 'sword') {
+        hand.position.set(0.4 - arc * 0.3 + sway, -0.36 + bob * 0.4, -0.7)
+        hand.rotation.set(-0.35 - arc * 1.5, -0.2, -0.35 + arc * 0.9)
+        hand.scale.setScalar(0.6)
+      } else if (weapon === 'snow') {
+        hand.position.set(0.3 + sway, -0.26 + bob * 0.4, -0.5 + arc * 0.09)
+        hand.rotation.set(arc * 0.2, 0.1, 0)
+        hand.scale.setScalar(0.7)
+      } else {
+        hand.position.set(0.42 + sway, -0.4 + bob * 0.4 - arc * 0.12, -0.72 - arc * 0.15)
+        hand.rotation.set(0.25 - arc * 0.8, 0.7, 0.08)
+        hand.scale.setScalar(0.15)
+      }
     }
 
     saveClock += dt
@@ -3655,6 +3896,33 @@ export async function createFactory(opts: FactoryOptions) {
       yeti.position.y = SPOT.yeti[1] + (near && !reducedMotion ? Math.abs(Math.sin(time * 6)) * 0.3 : 0)
       yeti.scale.set(1.1, 1.1 * (1 + Math.sin(time * 2) * 0.03), 1.1)
 
+      // Papá Noel junto a la próxima puerta en abrirse: saluda y cuenta cuánto falta
+      santa.visible = santaDay > 0
+      if (santaDay > 0) {
+        const dist = Math.hypot(pos.x - santaBase.x, pos.z - santaBase.z)
+        const close = dist < 4.4 && Math.abs(pos.y - santaBase.y) < 3
+        const look = dist < 10 && Math.abs(pos.y - santaBase.y) < 4
+        if (santaTalkTimer > 0) santaTalkTimer = Math.max(0, santaTalkTimer - dt)
+        if (santaCooldown > 0) santaCooldown = Math.max(0, santaCooldown - dt)
+        if (dist > 7.5) santaCooldown = Math.min(santaCooldown, 1.5)
+        if (close && santaCooldown <= 0) talkSanta()
+        const targetYaw = look ? Math.atan2(pos.x - santaBase.x, pos.z - santaBase.z) : santaBaseYaw
+        let diff = ((targetYaw - santa.rotation.y + Math.PI) % (Math.PI * 2)) - Math.PI
+        if (diff < -Math.PI) diff += Math.PI * 2
+        santa.rotation.y += diff * Math.min(1, dt * 6)
+        const talking = santaTalkTimer > 0
+        const hop = !reducedMotion && (talking || close) ? Math.abs(Math.sin(time * (talking ? 9 : 4.5))) * (talking ? 0.24 : 0.08) : 0
+        santa.position.set(santaBase.x, santaBase.y + hop, santaBase.z)
+        santaBody.scale.set(1.05, 1.05 * (1 + Math.sin(time * (talking ? 12 : 2.4)) * (talking ? 0.06 : 0.025)), 1.05)
+        blob(santaBase.x, santaBase.y, santaBase.z, 0.55)
+        const remaining = Math.max(0, santaUnlockAt - Date.now())
+        paintSantaBubble(santaDay, remaining)
+        santaBubble.visible = dist < 22
+        santaBubble.position.y = 2.48 + (reducedMotion ? 0 : Math.sin(time * 2.5) * 0.06)
+        const bScale = talking ? 1.08 : 1
+        santaBubble.scale.set(3.2 * bScale, 0.86 * bScale, 1)
+      }
+
       const dragonY = SPOT.dragon[1] + Math.sin(time * 1.4) * 0.3
       q.setFromAxisAngle(UP, Math.atan2(pos.x - SPOT.dragon[0], pos.z - SPOT.dragon[2]))
       propBatch.setMatrixAt(dragonId, m4.compose(p.set(SPOT.dragon[0], dragonY, SPOT.dragon[2]), q, scale.setScalar(1.5)))
@@ -3675,6 +3943,10 @@ export async function createFactory(opts: FactoryOptions) {
     drawBlobs()
     renderShadows()
     renderer.render(scene, camera)
+    if (!readyEmitted) {
+      readyEmitted = true
+      opts.onReady?.()
+    }
   }
 
   // Solo se renderiza con la pestaña visible y la fábrica en pantalla
@@ -3697,27 +3969,34 @@ export async function createFactory(opts: FactoryOptions) {
   })
   visibility.observe(root)
 
-  canvas.addEventListener('pointerdown', onDown)
-  canvas.addEventListener('pointermove', onMove)
-  canvas.addEventListener('pointerup', onUp)
-  canvas.addEventListener('pointercancel', onUp)
-  canvas.addEventListener('contextmenu', onMenu)
   canvas.addEventListener('webglcontextlost', onContextLost)
-  document.addEventListener('mousemove', onMouseMove)
-  document.addEventListener('pointerlockchange', onLockChange)
   document.addEventListener('visibilitychange', onHide)
-  window.addEventListener('keydown', onKeyDown)
-  window.addEventListener('keyup', onKeyUp)
-  window.addEventListener('pagehide', persist)
+  if (!preview) {
+    canvas.addEventListener('pointerdown', onDown)
+    canvas.addEventListener('pointermove', onMove)
+    canvas.addEventListener('pointerup', onUp)
+    canvas.addEventListener('pointercancel', onUp)
+    canvas.addEventListener('contextmenu', onMenu)
+    document.addEventListener('mousemove', onMouseMove)
+    document.addEventListener('pointerlockchange', onLockChange)
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('pagehide', persist)
+  }
   sync()
 
   setHand()
+  if (preview) {
+    hand.visible = false
+    avatar.visible = false
+  }
   opts.onView?.(view)
   emitInventory()
   opts.onCoins(coinCount(), world.coins.length, false)
 
   return {
     setState,
+    setNextDoor,
     getPose(): LocalPose {
       return {
         x: pos.x,
@@ -3751,6 +4030,31 @@ export async function createFactory(opts: FactoryOptions) {
       const i = byDay.get(day)
       if (i === undefined || stage || warp > 0) return
       faceDoor(slots[i])
+    },
+    flyToDoor(day: number, durationMs = 850): Promise<void> {
+      const i = byDay.get(day)
+      if (i === undefined || !preview) return Promise.resolve()
+      const slot = slots[i]
+      if ((states[day] ?? 'locked') !== 'locked') doorGoal[i] = OPEN_ANGLE
+      onScreen = true
+      sync()
+      const startPos = camera.position.clone()
+      const startLook = flyState ? flyLook.clone() : tourLook.clone()
+      const dist = 1.6 + slot.w * 0.35
+      const endPos = new Vector3(slot.cx + slot.nx * dist, slot.y + EYE + 0.15, slot.cz + slot.nz * dist)
+      const endLook = new Vector3(slot.cx - slot.nx * 1.2, slot.y + slot.h * 0.52, slot.cz - slot.nz * 1.2)
+      return new Promise((resolve) => {
+        if (flyState) flyState.resolve()
+        flyState = {
+          startPos,
+          startLook,
+          endPos,
+          endLook,
+          elapsed: 0,
+          duration: Math.max(0.25, durationMs / 1000),
+          resolve,
+        }
+      })
     },
     retryStage() {
       if (stage) enterStage(stage.def.day)

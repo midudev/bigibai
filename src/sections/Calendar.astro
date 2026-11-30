@@ -3,92 +3,361 @@ import { CAMPAIGN } from '@/data/campaign'
 import { getCampaignDay, isExperienceEnabled } from '@/utils/campaign'
 import AdventBoard from '@/components/AdventBoard.astro'
 import Button from '@/components/Button.astro'
+import Container from '@/components/ui/Container.astro'
 import SectionHeading from '@/components/ui/SectionHeading.astro'
 const { now, unlockAllDoors } = Astro.locals
 const experienceEnabled = isExperienceEnabled(now)
 const currentDay = getCampaignDay(now, unlockAllDoors)
 const openedDays = experienceEnabled ? currentDay : 0
+
+const factoryStates = Object.fromEntries(
+  Array.from({ length: CAMPAIGN.totalDays }, (_, i) => {
+    const day = i + 1
+    const unlocked = experienceEnabled && day <= currentDay
+    return [day, !unlocked ? 'locked' : day === currentDay ? 'today' : 'unlocked']
+  })
+)
 ---
 
-<section id="calendario" class="advent-section" aria-labelledby="advent-title">
-  <div class="advent-copy">
-    <SectionHeading
-      as="h2"
-      id="advent-title"
-      eyebrow={`Del 1 al 24 de diciembre de ${CAMPAIGN.year}`}
-    >
-      <Fragment slot="title">
-        24 días.
-        <br />
-        Una puerta
-        <br />
-        a la ilusión.
-      </Fragment>
-    </SectionHeading>
-    <p class="advent-description">
-      Cada día, una nueva casilla.
-      <br />
-      ¿Qué habrá al otro lado?
-    </p>
-    <div class="advent-progress">
-      <span
-        class="progress-ring"
-        style={`--progress: ${openedDays / CAMPAIGN.totalDays}`}
-        aria-hidden="true"
+<section
+  id="calendario"
+  class="advent-section"
+  aria-labelledby="advent-title"
+  data-factory-states={JSON.stringify(factoryStates)}
+>
+  <div class="advent-bg" data-advent-bg aria-hidden="true">
+    <canvas class="advent-bg-canvas" data-advent-canvas></canvas>
+    <div class="advent-bg-scrim"></div>
+  </div>
+
+  <Container class="advent-inner">
+    <div class="advent-copy">
+      <SectionHeading
+        as="h2"
+        id="advent-title"
+        eyebrow={`Del 1 al 24 de diciembre de ${CAMPAIGN.year}`}
       >
-        <strong>{openedDays}</strong>
-      </span>
-      <p>
-        <span class="progress-label">
-          {openedDays === 1 ? 'puerta abierta' : 'puertas abiertas'} de {CAMPAIGN.totalDays}
-        </span>
-        <span class="progress-status">
-          {!experienceEnabled
-            ? 'La experiencia ha finalizado'
-            : currentDay === 0
-              ? 'La primera, el 1 de diciembre'
-              : currentDay === CAMPAIGN.totalDays
-                ? '¡Hoy se abre la última!'
-                : `Mañana, la ${currentDay + 1}`}
-        </span>
+        <Fragment slot="title">
+          24 días.
+          <br />
+          Una puerta
+          <br />
+          a la ilusión.
+        </Fragment>
+      </SectionHeading>
+      <p class="advent-description">
+        Cada día, una nueva casilla.
+        <br />
+        ¿Qué habrá al otro lado?
       </p>
-    </div>
-    {experienceEnabled && currentDay > 0 && (
-      <Button size="lg" href={`/casilla-${currentDay}-diciembre`}>
-        Abrir la puerta de hoy
-        <svg
-          width="18"
-          height="18"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
+      <div class="advent-progress">
+        <span
+          class="progress-ring"
+          style={`--progress: ${openedDays / CAMPAIGN.totalDays}`}
           aria-hidden="true"
         >
-          <path d="M5 12h14M12 5l7 7-7 7" />
-        </svg>
-      </Button>
-    )}
-    <Button href="/fabrica" variant="secondary">Explorar la fábrica en 3D</Button>
-    <p class="advent-note">
-      Se abren a las 00:00 h, hora peninsular española. Los juegos son opcionales.
-    </p>
+          <strong>{openedDays}</strong>
+        </span>
+        <p>
+          <span class="progress-label">
+            {openedDays === 1 ? 'puerta abierta' : 'puertas abiertas'} de {CAMPAIGN.totalDays}
+          </span>
+          <span class="progress-status">
+            {!experienceEnabled
+              ? 'La experiencia ha finalizado'
+              : currentDay === 0
+                ? 'La primera, el 1 de diciembre'
+                : currentDay === CAMPAIGN.totalDays
+                  ? '¡Hoy se abre la última!'
+                  : `Mañana, la ${currentDay + 1}`}
+          </span>
+        </p>
+      </div>
+      {experienceEnabled && currentDay > 0 && (
+        <Button size="lg" href={`/casilla-${currentDay}-diciembre`}>
+          Abrir la puerta de hoy
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            aria-hidden="true"
+          >
+            <path d="M5 12h14M12 5l7 7-7 7" />
+          </svg>
+        </Button>
+      )}
+      <Button href="/fabrica" variant="secondary">Explorar la fábrica en 3D</Button>
+      <p class="advent-note">
+        Se abren a las 00:00 h, hora peninsular española. Los juegos son opcionales.
+      </p>
+    </div>
+    <AdventBoard />
+  </Container>
+
+  <div class="advent-portal" data-advent-portal aria-hidden="true">
+    <div class="advent-portal-glow"></div>
+    <span class="advent-portal-badge" data-advent-portal-label></span>
   </div>
-  <AdventBoard />
 </section>
+
+<script>
+  import type { DoorState, Factory } from '@/factory/engine'
+
+  const section = document.getElementById('calendario')
+  if (section) {
+    const bgStage = section.querySelector<HTMLElement>('[data-advent-bg]')
+    const canvas = section.querySelector<HTMLCanvasElement>('[data-advent-canvas]')
+    const portal = section.querySelector<HTMLElement>('[data-advent-portal]')
+    const portalLabel = section.querySelector<HTMLElement>('[data-advent-portal-label]')
+    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches
+
+    let factory: Factory | null = null
+    let booting = false
+    let warping = false
+
+    const readDoorList = (key: string): number[] => {
+      try {
+        const raw = JSON.parse(localStorage.getItem(key) ?? '[]')
+        return Array.isArray(raw) ? raw.filter((n): n is number => Number.isInteger(n)) : []
+      } catch {
+        return []
+      }
+    }
+
+    const buildStates = (): Record<number, DoorState> => {
+      const base: Record<number, DoorState> = JSON.parse(section.dataset.factoryStates ?? '{}')
+      const opened = new Set(readDoorList('fabrica:abiertas'))
+      const done = new Set(readDoorList('fabrica:superadas'))
+      for (const key of Object.keys(base)) {
+        const day = Number(key)
+        if (base[day] === 'locked') continue
+        if (done.has(day)) base[day] = 'done'
+        else if (opened.has(day)) base[day] = 'opened'
+      }
+      return base
+    }
+
+    const noop = () => {}
+
+    const bootBackground = async () => {
+      if (booting || factory || !bgStage || !canvas) return
+      const conn = (navigator as { connection?: { saveData?: boolean } }).connection
+      if (conn?.saveData) return
+      booting = true
+      try {
+        const { createFactory } = await import('@/factory/engine')
+        factory = await createFactory({
+          stage: bgStage,
+          canvas,
+          states: buildStates(),
+          reducedMotion,
+          preview: true,
+          stats: { strength: 0, health: 0, speed: 0, defense: 0 },
+          relics: [],
+          onReady: () => section.classList.add('has-bg-game'),
+          onRelic: noop,
+          onDoor: noop,
+          onSecret: noop,
+          onInventory: noop,
+          onCoins: noop,
+          onLock: noop,
+          onSound: noop,
+          onStick: noop,
+          onStage: noop,
+        })
+      } catch {
+        // Si WebGL no está disponible o falla, se mantiene el fondo actual sin molestar
+      }
+    }
+
+    // Carga diferida y no bloqueante: espera a que la página esté libre y la sección cerca del viewport
+    const scheduleIdle = (fn: () => void) => {
+      const ric = window.requestIdleCallback
+      if (typeof ric === 'function') {
+        ric(fn, { timeout: 2500 })
+      } else {
+        window.setTimeout(fn, 600)
+      }
+    }
+
+    let inRange = false
+    let pageReady = document.readyState === 'complete'
+    const maybeBoot = () => {
+      if (!inRange || !pageReady || booting || factory) return
+      scheduleIdle(() => void bootBackground())
+    }
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry?.isIntersecting) return
+        inRange = true
+        observer.disconnect()
+        maybeBoot()
+      },
+      { rootMargin: '250px 0px' }
+    )
+    observer.observe(section)
+
+    if (!pageReady) {
+      window.addEventListener(
+        'load',
+        () => {
+          pageReady = true
+          maybeBoot()
+        },
+        { once: true }
+      )
+    }
+
+    // Animación de entrada a la puerta del juego al pulsar una casilla abierta del calendario
+    const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms))
+
+    section.addEventListener('click', (event) => {
+      if (warping) {
+        event.preventDefault()
+        return
+      }
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+        return
+      }
+      const link = (event.target as HTMLElement).closest<HTMLAnchorElement>('a.advent-door[data-door-day]')
+      if (!link) return
+
+      const day = Number(link.dataset.doorDay)
+      if (!Number.isInteger(day) || day < 1) return
+      if (reducedMotion) return
+
+      event.preventDefault()
+      warping = true
+
+      const item = link.closest('li')
+      const rect = link.getBoundingClientRect()
+      const originX = ((rect.left + rect.width / 2) / window.innerWidth) * 100
+      const originY = ((rect.top + rect.height / 2) / window.innerHeight) * 100
+
+      if (portal) {
+        portal.style.setProperty('--portal-x', `${originX}%`)
+        portal.style.setProperty('--portal-y', `${originY}%`)
+      }
+      if (portalLabel) {
+        portalLabel.textContent = `Puerta ${day}`
+      }
+
+      item?.classList.add('is-entering')
+      section.classList.add('is-warping')
+
+      const run = async () => {
+        // Deja ver la hoja del calendario abrirse antes de lanzarse hacia la puerta 3D
+        await wait(160)
+        const flyPromise = factory
+          ? Promise.race([factory.flyToDoor(day, 820), wait(920)])
+          : wait(360)
+
+        window.setTimeout(() => {
+          portal?.classList.add('is-active')
+        }, factory ? 440 : 120)
+
+        await flyPromise
+        portal?.classList.add('is-active')
+        await wait(280)
+        window.location.href = link.href
+      }
+
+      void run()
+    })
+
+    // Al volver con el botón Atrás (bfcache), restaura el estado visual del calendario
+    window.addEventListener('pageshow', () => {
+      warping = false
+      section.classList.remove('is-warping')
+      portal?.classList.remove('is-active')
+      section.querySelectorAll('.is-entering').forEach((el) => el.classList.remove('is-entering'))
+    })
+
+    window.addEventListener('pagehide', () => {
+      factory?.dispose()
+      factory = null
+    })
+  }
+</script>
+
 <style>
   .advent-section {
+    position: relative;
+    overflow: hidden;
+    padding-block: 90px;
+    scroll-margin-top: 32px;
+    color: var(--text-heading);
+    isolation: isolate;
+  }
+
+  /* Fondo 3D del juego: carga asíncrona con entrada suave y máscara vertical sin cortes */
+  .advent-bg {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    overflow: hidden;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 14%, #000 86%, transparent 100%);
+    mask-image: linear-gradient(to bottom, transparent 0%, #000 14%, #000 86%, transparent 100%);
+  }
+  .advent-bg-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    transform: scale(1.03);
+    transition:
+      opacity 0.9s ease-out,
+      transform 1.1s cubic-bezier(0.22, 1, 0.36, 1),
+      filter 0.6s ease-out;
+    will-change: opacity, transform;
+  }
+  .advent-section.has-bg-game .advent-bg-canvas {
+    opacity: 0.56;
+    transform: scale(1);
+  }
+  .advent-section.is-warping .advent-bg-canvas {
+    opacity: 1;
+    filter: saturate(1.18) brightness(1.08);
+  }
+  .advent-bg-scrim {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(ellipse 75% 82% at 22% 50%, #051133cc 0%, #06143a73 48%, #06143a33 100%);
+    transition: opacity 0.55s ease-out;
+  }
+  .advent-section.is-warping .advent-bg-scrim {
+    opacity: 0.12;
+  }
+
+  .advent-inner {
+    position: relative;
+    z-index: 1;
     display: grid;
     grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
     align-items: center;
     gap: clamp(32px, 4vw, 64px);
-    scroll-margin-top: 32px;
-    color: var(--text-heading);
+    transition:
+      opacity 0.45s ease-in,
+      transform 0.55s cubic-bezier(0.4, 0, 0.2, 1),
+      filter 0.45s ease-in;
   }
+  .advent-section.is-warping .advent-inner {
+    opacity: 0;
+    transform: scale(1.12);
+    filter: blur(4px);
+    pointer-events: none;
+  }
+
   .advent-copy {
     display: grid;
     justify-items: start;
     gap: 26px;
+    text-shadow: 0 2px 18px #020a24b3;
   }
   .advent-copy :global(.ui-heading) {
     font-size: clamp(30px, 3vw, 40px);
@@ -153,8 +422,82 @@ const openedDays = experienceEnabled ? currentDay : 0
     font-size: 12px;
     line-height: 1.7;
   }
+
+  /* Transición portal hacia la puerta 3D */
+  .advent-portal {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    display: grid;
+    place-items: center;
+    pointer-events: none;
+    opacity: 0;
+    background: radial-gradient(
+      circle at var(--portal-x, 50%) var(--portal-y, 50%),
+      #ffe59b 0%,
+      #f8b132 16%,
+      #0a1a46 46%,
+      #000 78%
+    );
+    clip-path: circle(0% at var(--portal-x, 50%) var(--portal-y, 50%));
+    transition:
+      clip-path 0.42s cubic-bezier(0.6, 0.04, 0.2, 1),
+      opacity 0.25s ease-out;
+  }
+  .advent-portal.is-active {
+    opacity: 1;
+    pointer-events: auto;
+    clip-path: circle(150% at var(--portal-x, 50%) var(--portal-y, 50%));
+  }
+  .advent-portal-glow {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(circle at 50% 50%, #f8b13244 0%, transparent 55%);
+    animation: portal-pulse 0.8s ease-out infinite alternate;
+  }
+  .advent-portal-badge {
+    position: relative;
+    padding: 12px 24px;
+    border: 2px solid #f8b132;
+    border-radius: 999px;
+    background: #06143ad9;
+    color: #fff6dc;
+    font-family: var(--font-display);
+    font-size: clamp(18px, 2.6vw, 28px);
+    letter-spacing: 0.04em;
+    box-shadow:
+      0 0 32px #f8b13266,
+      0 10px 30px #00000099;
+    transform: scale(0.84);
+    transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .advent-portal.is-active .advent-portal-badge {
+    transform: scale(1);
+  }
+  @keyframes portal-pulse {
+    from {
+      opacity: 0.6;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .advent-bg-canvas,
+    .advent-bg-scrim,
+    .advent-inner,
+    .advent-portal,
+    .advent-portal-badge {
+      transition: none;
+    }
+    .advent-portal-glow {
+      animation: none;
+    }
+  }
+
   @media (max-width: 1050px) {
-    .advent-section {
+    .advent-inner {
       grid-template-columns: 1fr;
     }
     .advent-copy {
@@ -162,6 +505,9 @@ const openedDays = experienceEnabled ? currentDay : 0
     }
   }
   @media (max-width: 760px) {
+    .advent-section {
+      padding-block: 55px;
+    }
     .advent-copy {
       gap: 22px;
     }

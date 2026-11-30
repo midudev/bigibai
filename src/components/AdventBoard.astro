@@ -69,13 +69,14 @@ const doors = layout
           return (
             <li class:list={{ 'is-open': active, 'is-today': isToday }} {style}>
               <Tag
-                href={active ? `/casilla-${day}-diciembre` : undefined}
+                href={active ? `/fabrica?puerta=${day}` : undefined}
+                data-door-day={active ? day : undefined}
                 type={active ? undefined : 'button'}
                 disabled={!active || undefined}
                 class="advent-door"
                 aria-label={
                   active
-                    ? `Abrir la casilla del ${day} de diciembre`
+                    ? `Entrar por la puerta ${day} en la fábrica 3D`
                     : `Casilla ${day}, ${experienceEnabled ? `disponible el ${day} de diciembre de ${CAMPAIGN.year}` : 'experiencia finalizada'}`
                 }
               >
@@ -354,6 +355,27 @@ const doors = layout
   }
   .is-today {
     --door-angle: -34deg;
+  }
+  /* Al entrar por una puerta: se abre de par en par con un destello dorado */
+  .calendar-doors > li.is-entering {
+    z-index: 4;
+    --door-angle: -140deg;
+  }
+  .calendar-doors > li.is-entering .door-leaf {
+    transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .calendar-doors > li.is-entering .door-hole {
+    background: radial-gradient(circle at 50% 45%, #fffdf4, #ffd778 48%, #f59c24);
+    box-shadow:
+      0 0 26px 8px #f8b132cc,
+      0 0 60px 18px #ffd77880;
+  }
+  .calendar-doors > li.is-entering .door-hole img {
+    scale: 1.25;
+    opacity: 0;
+    transition:
+      scale 0.32s ease-out,
+      opacity 0.28s ease-out;
   }
   .is-today .door-hole::after {
     content: '';

@@ -1,6 +1,5 @@
 ---
 import Calendar from './Calendar.astro'
-import Container from '@/components/ui/Container.astro'
 import FactoryIntro from './home/FactoryIntro.astro'
 import Participation from './home/Participation.astro'
 import Keychains from './home/Keychains.astro'
@@ -87,19 +86,6 @@ const highlights = [
 
 <FactoryIntro {campaignCopy} {calendarProgress} {highlights} />
 <Participation {isLoggedIn} />
-<Container class="calendar-wrap">
-  <Calendar />
-</Container>
+<Calendar />
 <Keychains />
 <StoreLocator />
-
-<style>
-  .calendar-wrap {
-    padding-block: 90px;
-  }
-  @media (max-width: 760px) {
-    .calendar-wrap {
-      padding-block: 55px;
-    }
-  }
-</style>

@@ -1,0 +1,407 @@
+---
+import Layout from '@/layouts/Layout.astro'
+import Container from '@/components/ui/Container.astro'
+import CaseGate from '@/components/ui/CaseGate.astro'
+import Badge from '@/components/ui/Badge.astro'
+import Notice from '@/components/ui/Notice.astro'
+import Button from '@/components/Button.astro'
+import Countdown from '@/components/Countdown.astro'
+import { CAMPAIGN, NOTICES } from '@/data/campaign'
+import { canSeePrizes, getPrize } from '@/services/prizes'
+import { isAdmin } from '@/utils/admin'
+import { getCampaignPhase, getDayUnlockDate, isDayUnlocked, isExperienceEnabled } from '@/utils/campaign'
+
+const dayParam = Astro.params.dia ?? ''
+const day = /^[1-9]\d?$/.test(dayParam) ? Number(dayParam) : NaN
+const prize = getPrize(day)
+if (!prize) return Astro.rewrite('/404')
+
+const { now, user, unlockAllDoors } = Astro.locals
+const admin = isAdmin(user?.id)
+const open = admin || (isExperienceEnabled(now) && isDayUnlocked(day, now, unlockAllDoors))
+const allowed = open && (await canSeePrizes(user?.id))
+const phase = getCampaignPhase(now)
+---
+
+<Layout
+  title={allowed ? `${prize.title} | Premio del ${day} de diciembre` : `Premio del ${day} de diciembre | ${CAMPAIGN.name}`}
+  description={`El premio que se sortea en la casilla ${day} del calendario de Adviento ${CAMPAIGN.name}.`}
+  noindex
+>
+  {!isExperienceEnabled(now) && !admin ? (
+    <CaseGate day={day} title="Gracias por jugar." description={`Los premios de ${CAMPAIGN.name} ya se han sorteado.`}>
+      <Button slot="actions" href="/ganadores" size="lg">Ver los ganadores</Button>
+    </CaseGate>
+  ) : !open ? (
+    <CaseGate
+      day={day}
+      title="Este premio aún no se ha desvelado."
+      description={`Se descubre el ${day} de diciembre, cuando se abre su puerta en la fábrica.`}
+    >
+      <Countdown day={day} unlockAt={getDayUnlockDate(day).toISOString()} serverNow={now.toISOString()} />
+      <Button slot="actions" href="/fabrica" variant="secondary">Volver a la fábrica</Button>
+    </CaseGate>
+  ) : !user ? (
+    <CaseGate day={day} title="Inicia sesión para ver el premio." description="El detalle de los premios es para quienes han registrado su calendario.">
+      <Fragment slot="actions">
+        <Button href={`/registro?redirect=${encodeURIComponent(Astro.url.pathname)}`} size="lg">Iniciar sesión</Button>
+        <Button href="/fabrica" variant="secondary">Volver a la fábrica</Button>
+      </Fragment>
+    </CaseGate>
+  ) : !allowed ? (
+    <CaseGate
+      day={day}
+      title={phase === 'registration' ? 'Primero, registra tu calendario.' : 'El registro ha finalizado.'}
+      description={
+        phase === 'registration'
+          ? 'Encontrarás el código detrás de la caja de chocolate. En cuanto lo registres, verás todos los premios desvelados.'
+          : 'El detalle de los premios es para quienes registraron su calendario durante el plazo de participación.'
+      }
+    >
+      <Fragment slot="actions">
+        {phase === 'registration' && <Button href="/dashboard" size="lg">Registrar mi calendario</Button>}
+        <Button href="/fabrica" variant="secondary">Volver a la fábrica</Button>
+      </Fragment>
+    </CaseGate>
+  ) : (
+    <Container as="main" id="main-content" tabindex="-1" class="page-content prize-page">
+      <Button href="/fabrica" variant="ghost" size="sm" class="prize-back">Volver a la fábrica</Button>
+      <figure class="reveal">
+        <div class="reveal-frame">
+          <div class="reveal-hole">
+            <span class="reveal-light" aria-hidden="true"></span>
+            <img
+              class="reveal-chocolate"
+              src={`/2026/chocolates/large/${day}.webp`}
+              alt={`Chocolatina de la casilla ${day}`}
+              width="480"
+              height="800"
+              decoding="async"
+              fetchpriority="high"
+            />
+          </div>
+          <div class="reveal-door" aria-hidden="true">
+            <span class="door-front">{day}</span>
+            <span class="door-back"></span>
+          </div>
+        </div>
+        <figcaption>La chocolatina que esconde la casilla {day} de tu calendario</figcaption>
+      </figure>
+
+      <article class="prize-info">
+        {!isDayUnlocked(day, now, unlockAllDoors) && <Badge tone="warning">Vista previa de admin: aún no es visible</Badge>}
+        <p class="prize-day">Premio de la casilla {day}</p>
+        <Badge tone="brand">{prize.category}</Badge>
+        <h1>{prize.title}</h1>
+        <p class="prize-lead">{prize.description}</p>
+
+        {
+          prize.details.map(({ title, items }) => (
+            <section class="prize-block">
+              <h2>{title}</h2>
+              <ul>
+                {items.map((item) => (
+                  <li>{item}</li>
+                ))}
+              </ul>
+            </section>
+          ))
+        }
+
+        <section class="prize-block prize-conditions">
+          <h2>Condiciones</h2>
+          <ul>
+            {prize.conditions.map((item) => (
+              <li>{item}</li>
+            ))}
+          </ul>
+          <p>
+            Además se aplican las <a href="/bases-legales">bases legales de la promoción</a>.
+          </p>
+        </section>
+
+        <Notice variant="warning" title={NOTICES.prizeIsNotWon}>{NOTICES.gamesAreOptional}</Notice>
+      </article>
+    </Container>
+  )}
+</Layout>
+
+<style>
+  .prize-page {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    gap: clamp(32px, 6vw, 88px);
+    align-items: start;
+    padding-block: clamp(24px, 4vw, 48px) var(--section-space);
+  }
+  .prize-page > :global(.prize-back) {
+    grid-column: 1 / -1;
+    justify-self: start;
+    margin: 0 0 -8px -12px;
+  }
+
+  .reveal {
+    position: sticky;
+    top: 96px;
+    display: grid;
+    justify-items: center;
+    gap: 18px;
+    margin: 0;
+  }
+  .reveal-frame {
+    position: relative;
+    width: min(100%, 380px);
+    padding: 22px;
+    border-radius: 18px;
+    background:
+      radial-gradient(circle at 1px 1px, #ffffff14 1px, transparent 1.5px) 0 0 / 14px 14px,
+      var(--surface-raised);
+    box-shadow:
+      inset 0 0 0 1px var(--border-subtle),
+      0 30px 60px -30px #000c;
+    perspective: 900px;
+  }
+  .reveal-hole {
+    position: relative;
+    display: grid;
+    place-items: end center;
+    aspect-ratio: 3 / 4;
+    overflow: hidden;
+    border-radius: 12px;
+    outline: 2px dashed color-mix(in srgb, var(--brand-accent) 45%, transparent);
+    outline-offset: 5px;
+    background: radial-gradient(ellipse 70% 55% at 50% 42%, #7a4213 0%, #3b1d08 55%, #1c0d03 100%);
+    box-shadow: inset 0 14px 30px #000b;
+  }
+  .reveal-light {
+    position: absolute;
+    inset: -40%;
+    background: repeating-conic-gradient(from 0deg at 50% 50%, #f8b13240 0deg 9deg, transparent 9deg 24deg);
+    mask: radial-gradient(circle, #000 18%, transparent 58%);
+    animation: reveal-spin 60s linear infinite;
+  }
+  .reveal-chocolate {
+    position: relative;
+    width: 72%;
+    height: auto;
+    margin-bottom: 7%;
+    filter: drop-shadow(0 18px 18px #000a);
+    animation:
+      reveal-rise 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.75s both,
+      reveal-float 4.5s ease-in-out 1.65s infinite alternate;
+  }
+  .reveal-door {
+    position: absolute;
+    inset: 22px;
+    transform-origin: left center;
+    transform: rotateY(-108deg);
+    animation: reveal-open 1.3s linear 0.25s both;
+  }
+  /* Cada cara se cambia al pasar de 90°: no depende de backface-visibility, que WebKit no respeta aquí */
+  .door-front,
+  .door-back {
+    position: absolute;
+    inset: 0;
+    border-radius: 12px;
+  }
+  .door-front {
+    opacity: 0;
+    animation: reveal-front 1.3s step-end 0.25s both;
+    display: grid;
+    place-items: center;
+    background:
+      radial-gradient(circle at 30% 20%, #ffd98f 0%, transparent 45%),
+      linear-gradient(145deg, var(--brand-accent), var(--brand-edge));
+    box-shadow: inset 0 0 0 3px #ffffff40;
+    color: var(--brand-ink);
+    font-family: var(--font-display);
+    font-size: clamp(96px, 14vw, 150px);
+    line-height: 1;
+  }
+  .door-back {
+    background: linear-gradient(90deg, #8a5a1c, #6b4312);
+    animation: reveal-back 1.3s step-end 0.25s both;
+    box-shadow: inset 0 0 0 3px #0003;
+  }
+  .reveal figcaption {
+    max-width: 30ch;
+    color: var(--text-muted);
+    font-size: 13px;
+    line-height: 1.6;
+    text-align: center;
+  }
+
+  @keyframes reveal-open {
+    from {
+      transform: rotateY(0deg);
+      animation-timing-function: cubic-bezier(0.55, 0, 0.9, 0.45);
+    }
+    60% {
+      transform: rotateY(-90deg);
+      animation-timing-function: cubic-bezier(0.1, 0.55, 0.45, 1);
+    }
+  }
+  @keyframes reveal-front {
+    from {
+      opacity: 1;
+    }
+    60% {
+      opacity: 0;
+    }
+  }
+  @keyframes reveal-back {
+    from {
+      opacity: 0;
+    }
+    60% {
+      opacity: 1;
+    }
+  }
+  @keyframes reveal-rise {
+    from {
+      opacity: 0;
+      translate: 0 14%;
+      scale: 0.92;
+    }
+  }
+  @keyframes reveal-float {
+    to {
+      translate: 0 -3%;
+    }
+  }
+  @keyframes reveal-spin {
+    to {
+      rotate: 1turn;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .reveal-light,
+    .reveal-chocolate,
+    .reveal-door,
+    .reveal-door > * {
+      animation: none;
+    }
+  }
+
+  .prize-info {
+    display: grid;
+    justify-items: start;
+    max-width: 64ch;
+  }
+  .prize-info > :global(.ui-badge--warning) {
+    margin-bottom: 16px;
+  }
+  .prize-day {
+    margin-bottom: 12px;
+    color: var(--status-warning);
+    font-size: 13px;
+  }
+  .prize-info h1 {
+    margin-top: 18px;
+    color: var(--text-heading);
+    font-family: var(--font-display);
+    font-size: clamp(34px, 4.6vw, 58px);
+    font-weight: normal;
+    line-height: 1.08;
+    text-wrap: balance;
+  }
+  .prize-lead {
+    margin-top: 22px;
+    color: var(--text-copy);
+    font-size: clamp(17px, 1.6vw, 20px);
+    line-height: 1.6;
+    text-wrap: pretty;
+  }
+  .prize-block {
+    width: 100%;
+    margin-top: 40px;
+  }
+  .prize-block h2 {
+    margin-bottom: 14px;
+    color: var(--brand-accent);
+    font-size: 17px;
+    font-weight: bold;
+  }
+  .prize-block ul {
+    display: grid;
+    gap: 10px;
+    padding: 0;
+    list-style: none;
+  }
+  .prize-block li {
+    position: relative;
+    padding-left: 26px;
+    color: var(--text-copy);
+    font-size: 15px;
+    line-height: 1.65;
+  }
+  .prize-block li::before {
+    content: '';
+    position: absolute;
+    top: 0.6em;
+    left: 2px;
+    width: 9px;
+    height: 9px;
+    border-radius: 2px;
+    background: var(--brand-accent);
+    rotate: 45deg;
+  }
+  .prize-conditions {
+    margin-top: 48px;
+    padding-top: 28px;
+    border-top: 1px solid var(--border-subtle);
+  }
+  .prize-conditions h2 {
+    color: var(--text-muted);
+    font-size: 14px;
+  }
+  .prize-conditions ul {
+    gap: 7px;
+  }
+  .prize-conditions li,
+  .prize-conditions p {
+    color: var(--text-muted);
+    font-size: 13px;
+    line-height: 1.6;
+  }
+  .prize-conditions li {
+    padding-left: 18px;
+  }
+  .prize-conditions li::before {
+    top: 0.65em;
+    width: 5px;
+    height: 5px;
+    background: var(--text-muted);
+    opacity: 0.6;
+  }
+  .prize-conditions p {
+    margin-top: 14px;
+  }
+  .prize-conditions a {
+    color: var(--text-copy);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .prize-info :global(.ui-notice) {
+    width: 100%;
+    margin-top: 36px;
+  }
+
+  @media (max-width: 860px) {
+    .prize-page {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 36px;
+      padding-top: 20px;
+    }
+    .reveal {
+      position: static;
+    }
+    .reveal-frame {
+      width: min(78vw, 300px);
+      padding: 16px;
+    }
+    .reveal-door {
+      inset: 16px;
+    }
+  }
+</style>

@@ -1,38 +1,27 @@
 ---
 import '@/global.css'
 import { CAMPAIGN, NOTICES } from '@/data/campaign'
-import { cells } from '@/data/days-data'
-import { getCampaignDay, getDayUnlockDate, isExperienceEnabled } from '@/utils/campaign'
-import { isAdmin } from '@/utils/admin'
-import { supabaseAdmin } from '@/supabase-admin'
+import { canSeePrizes, getPrize } from '@/services/prizes'
+import { getCampaignDay, getCampaignPhase, getDayUnlockDate, isExperienceEnabled } from '@/utils/campaign'
 
 const { now, user, unlockAllDoors } = Astro.locals
 const experienceEnabled = isExperienceEnabled(now)
 const currentDay = experienceEnabled ? getCampaignDay(now, unlockAllDoors) : 0
 
-// El premio se enseña a quien ya puede verlo en la casilla: calendario registrado o admin
-let canSeePrizes = isAdmin(user?.id)
-if (user && !canSeePrizes) {
-  const { count } = await supabaseAdmin
-    .from('coupons')
-    .select('*', { count: 'exact', head: true })
-    .eq('used_by', user.id)
-    .eq('is_used', true)
-  canSeePrizes = (count ?? 0) > 0
-}
+const showPrizes = await canSeePrizes(user?.id)
 
-// Al cliente solo viaja lo que ya está desbloqueado
+// Al cliente solo viaja el nombre del premio, y solo de lo que ya está desbloqueado
 const days = Array.from({ length: CAMPAIGN.totalDays }, (_, i) => {
   const day = i + 1
   const unlocked = day <= currentDay
+  const prize = unlocked && showPrizes ? getPrize(day) : undefined
   return {
     day,
     state: !unlocked ? 'locked' : day === currentDay ? 'today' : 'unlocked',
-    prize: (unlocked && canSeePrizes && cells[i].gameData?.prize) || null,
-    video: (unlocked && canSeePrizes && cells[i].gameData?.videoUrl) || null,
+    prize: prize ? { title: prize.title, category: prize.category } : null,
   }
 })
-
+const canRegister = getCampaignPhase(now) === 'registration'
 const nextUnlockAt =
   experienceEnabled && !unlockAllDoors && currentDay < CAMPAIGN.totalDays
     ? getDayUnlockDate(currentDay + 1).toISOString()
@@ -262,27 +251,23 @@ const hubWsUrl =
         </ul>
       </section>
 
-      <aside class="panel" role="dialog" aria-labelledby="panel-title" hidden>
-        <button type="button" class="panel-close" data-close aria-label="Cerrar">×</button>
-        <img data-panel-image alt="" width="120" height="190" decoding="async" />
-        <div>
-          <p class="panel-eyebrow" data-panel-eyebrow></p>
-          <h2 id="panel-title" data-panel-title></h2>
-          <dl>
-            <div>
-              <dt>Chocolatina</dt>
-              <dd data-panel-chocolate></dd>
-            </div>
-            <div>
-              <dt>Premio</dt>
-              <dd data-panel-prize></dd>
-            </div>
-          </dl>
-          <video data-panel-video playsinline muted loop controls hidden></video>
-          <a class="pixel-btn pixel-btn--main" data-panel-cta href="/"></a>
-          <p class="panel-note">{NOTICES.gamesAreOptional}</p>
+      <section class="prize" role="dialog" aria-modal="true" aria-labelledby="prize-title" hidden>
+        <div class="prize-card" data-prize-card tabindex="-1">
+          <p class="prize-stars" data-prize-stars aria-hidden="true"><i></i><i></i><i></i></p>
+          <p class="prize-eyebrow" data-prize-eyebrow></p>
+          <p class="prize-category" data-prize-category></p>
+          <h2 id="prize-title" data-prize-title></h2>
+          <a class="prize-more" data-prize-more target="_blank" rel="noopener">Ver más info</a>
+          <div class="prize-locked" data-prize-locked>
+            <p>Registra el código de tu calendario para descubrir qué se sortea en esta casilla.</p>
+            {canRegister && (
+              <a class="pixel-btn" href={user ? '/dashboard' : '/registro'}>Registrar mi calendario</a>
+            )}
+          </div>
+          <p class="prize-note">{NOTICES.prizeIsNotWon}</p>
+          <button type="button" class="pixel-btn pixel-btn--main" data-continue>Seguir jugando</button>
         </div>
-      </aside>
+      </section>
 
       <section class="room-modal" role="dialog" aria-labelledby="room-title" hidden>
         <button type="button" class="panel-close" data-room-close aria-label="Cerrar">×</button>
@@ -753,7 +738,7 @@ const hubWsUrl =
     text-align: center;
     translate: -50% -50%;
   }
-  .is-ready.is-paused:not(.has-panel) .start {
+  .is-ready.is-paused:not(.has-prize) .start {
     display: grid;
   }
   .start h2 {
@@ -1391,37 +1376,6 @@ const hubWsUrl =
     z-index: 3;
   }
 
-  .panel {
-    position: absolute;
-    top: 50%;
-    right: 16px;
-    display: grid;
-    gap: 14px;
-    width: min(360px, calc(100% - 24px));
-    padding: 20px;
-    border: 3px solid #000;
-    background: #0b1d3ef5;
-    box-shadow:
-      inset 3px 3px 0 #ffffff33,
-      inset -3px -3px 0 #0008;
-    font-family: var(--font-body);
-    font-size: 14px;
-    line-height: 1.5;
-    text-shadow: none;
-    translate: 0 -50%;
-    user-select: text;
-    -webkit-user-select: text;
-    z-index: 2;
-  }
-  .panel[hidden] {
-    display: none;
-  }
-  .panel img {
-    width: 88px;
-    height: auto;
-    margin-inline: auto;
-    filter: drop-shadow(0 8px 12px #0009);
-  }
   .panel-close {
     position: absolute;
     top: 4px;
@@ -1433,66 +1387,130 @@ const hubWsUrl =
     line-height: 1;
     cursor: pointer;
   }
-  .panel-eyebrow,
-  .panel h2,
-  .panel dt,
-  .panel .pixel-btn {
-    font-family: 'Pixel', monospace;
-  }
-  .panel-eyebrow {
-    color: var(--brand-accent);
-    font-size: 9px;
-  }
-  .panel h2 {
-    margin-top: 6px;
-    padding-right: 30px;
-    font-size: 14px;
-    font-weight: normal;
-    line-height: 1.5;
-  }
-  .panel dl {
+
+  .prize {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
     display: grid;
-    gap: 10px;
-    margin-block: 14px 16px;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    place-items: center;
+    padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+      max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    background: #06143ad9;
+    animation: prize-fade 0.3s steps(3, jump-none);
   }
-  .panel dt {
-    color: #a9bad6;
-    font-size: 8px;
-  }
-  .panel dd {
-    color: #cbd6f2;
-  }
-  .panel dd.is-prize {
-    color: var(--brand-accent);
-    font-size: 18px;
-    font-weight: bold;
-    line-height: 1.3;
-  }
-  .panel :global(small) {
-    display: block;
-    margin-top: 4px;
-    color: #a9bad6;
-    font-size: 11px;
-    font-weight: normal;
-  }
-  .panel video {
-    width: 100%;
-    margin-bottom: 16px;
-    border: 3px solid #000;
-    aspect-ratio: 16 / 9;
-    background: #000;
-    object-fit: cover;
-  }
-  .panel video[hidden] {
+  .prize[hidden] {
     display: none;
   }
-  .panel .pixel-btn {
+  .prize-card {
     display: grid;
+    justify-items: center;
+    gap: 14px;
+    width: min(460px, 100%);
+    max-height: 100%;
+    padding: 24px 20px 20px;
+    border: 4px solid #000;
+    background: #0b1d3e;
+    box-shadow:
+      inset 4px 4px 0 #ffffff33,
+      inset -4px -4px 0 #0008,
+      0 14px 40px #000c;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    text-align: center;
+    animation: prize-pop 0.4s steps(4, jump-none);
   }
-  .panel-note {
-    margin-top: 12px;
-    color: #a9bad6;
+  .prize .prize-card:focus-visible {
+    outline: none;
+  }
+  .prize-stars {
+    display: flex;
+    gap: 6px;
+  }
+  .prize-stars i {
+    width: 22px;
+    height: 22px;
+    background: var(--star-empty) center / contain no-repeat;
+    image-rendering: pixelated;
+  }
+  .prize-stars i.is-on {
+    background-image: var(--star);
+  }
+  .prize-eyebrow {
+    color: #cbd6f2;
+    font-size: 9px;
+  }
+  .prize-category {
+    margin-top: 6px;
+    padding: 5px 8px 4px;
+    border: 2px solid #000;
+    background: var(--brand-accent);
+    color: var(--ink);
+    font-size: 8px;
+    text-shadow: none;
+  }
+  .prize h2 {
+    color: var(--brand-accent);
+    font-size: clamp(15px, 4vw, 22px);
+    font-weight: normal;
+    line-height: 1.45;
+    text-shadow: 3px 3px 0 #000;
+    text-wrap: balance;
+  }
+  .prize-more {
+    color: #fff;
+    font-size: 10px;
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 4px;
+  }
+  .prize-more:hover {
+    color: var(--brand-accent);
+  }
+  .prize-locked {
+    display: grid;
+    justify-items: center;
+    gap: 14px;
+    color: #cbd6f2;
+    font-family: var(--font-body);
+    font-size: 15px;
+    line-height: 1.5;
+    text-shadow: none;
+  }
+  .prize-locked[hidden],
+  .prize-more[hidden],
+  .prize-category[hidden] {
+    display: none;
+  }
+  .prize-note {
+    color: #8f9cc0;
+    font-family: var(--font-body);
     font-size: 11px;
+    line-height: 1.45;
+    text-shadow: none;
+  }
+  .prize .pixel-btn--main {
+    width: 100%;
+    margin-top: 4px;
+    font-size: 13px;
+  }
+  @keyframes prize-fade {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes prize-pop {
+    from {
+      opacity: 0;
+      scale: 0.6;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .prize,
+    .prize-card {
+      animation: none;
+    }
   }
 
   .toast {
@@ -1594,28 +1612,6 @@ const hubWsUrl =
     }
     .in-stage .toast {
       top: calc(max(10px, env(safe-area-inset-top)) + 112px);
-    }
-    .panel {
-      top: auto;
-      right: 0;
-      bottom: 0;
-      left: 0;
-      z-index: 20;
-      grid-template-columns: 72px 1fr;
-      align-items: start;
-      width: auto;
-      max-height: 70dvh;
-      padding: 16px 16px max(16px, env(safe-area-inset-bottom));
-      overflow-y: auto;
-      -webkit-overflow-scrolling: touch;
-      font-size: 13px;
-      translate: none;
-    }
-    .panel img {
-      width: 72px;
-    }
-    .panel-note {
-      display: none;
     }
   }
   @media (max-width: 460px) {
@@ -1868,8 +1864,7 @@ const hubWsUrl =
   interface Day {
     day: number
     state: DoorState
-    prize: string | null
-    video: string | null
+    prize: { title: string; category: string } | null
   }
 
   const OPENED_KEY = 'fabrica:abiertas'
@@ -1932,10 +1927,8 @@ const hubWsUrl =
     defense: (level) => `Escudo cada ${shieldTime(level)} s`,
   }
   const levelup = $('.levelup')
-  const panel = $('.panel')
-  const panelVideo = $<HTMLVideoElement>('[data-panel-video]')
-  panelVideo.addEventListener('error', () => (panelVideo.hidden = true))
-  const PRIZE_NOTE = 'Es lo que se sortea en esta casilla: descubrirlo no significa haberlo ganado.'
+  const prizeBox = $('.prize')
+  const prizeCard = $('[data-prize-card]')
   const result = $('.result')
   const toast = $('.toast')
   const hotbar = $('.hotbar')
@@ -1985,7 +1978,6 @@ const hubWsUrl =
     }
   }
 
-  const starsOf = (day: number) => '★'.repeat(stats[day]?.stars ?? 0).padEnd(3, '☆')
   const DOOR_LABELS: Record<DoorState, string> = {
     locked: 'cerrada',
     unlocked: 'lista para abrir',
@@ -2038,6 +2030,38 @@ const hubWsUrl =
     const s = Math.ceil(ms / 1000)
     return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map((n) => String(n).padStart(2, '0')).join(':')
   }
+  const formatRemainingEs = (ms: number) => {
+    const total = Math.max(0, Math.ceil(ms / 1000))
+    const d = Math.floor(total / 86400)
+    const h = Math.floor((total % 86400) / 3600)
+    const m = Math.floor((total % 3600) / 60)
+    const s = total % 60
+    const parts: string[] = []
+    if (d > 0) parts.push(`${d} ${d === 1 ? 'día' : 'días'}`)
+    if (h > 0) parts.push(`${h} ${h === 1 ? 'hora' : 'horas'}`)
+    if (m > 0) parts.push(`${m} ${m === 1 ? 'minuto' : 'minutos'}`)
+    if (d === 0 && (s > 0 || parts.length === 0)) parts.push(`${s} ${s === 1 ? 'segundo' : 'segundos'}`)
+    return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} y ${parts[parts.length - 1]}` : parts[0]
+  }
+  const nextDoorInfo = () =>
+    Number.isFinite(nextUnlock) && today < days.length ? { day: today + 1, unlockAt: nextUnlock - clockOffset } : null
+  const onSantaTalk = (day: number, remainingMs: number) => {
+    const speech =
+      remainingMs > 0
+        ? `¡Jo, jo, jo! Faltan ${formatRemainingEs(remainingMs)} para abrir la puerta ${day}.`
+        : `¡Jo, jo, jo! La puerta ${day} está a punto de abrirse.`
+    say(`Papá Noel: «${speech}»`, 'gift')
+    if (!muted && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel()
+        const utter = new SpeechSynthesisUtterance(speech)
+        utter.lang = 'es-ES'
+        utter.pitch = 0.85
+        utter.rate = 1.02
+        window.speechSynthesis.speak(utter)
+      } catch {}
+    }
+  }
   // El premio solo viaja con las puertas ya abiertas: se pide la página de nuevo para traerlo
   const refreshPrizes = async () => {
     try {
@@ -2045,9 +2069,9 @@ const hubWsUrl =
       if (!response.ok) return
       const html = new DOMParser().parseFromString(await response.text(), 'text/html')
       const fresh: Day[] = JSON.parse(html.getElementById('factory')?.dataset.days ?? '[]')
-      for (const { day, prize, video } of fresh) {
+      for (const { day, prize } of fresh) {
         const item = byDay.get(day)
-        if (item && prize) Object.assign(item, { prize, video })
+        if (item && prize) item.prize = prize
       }
     } catch {}
   }
@@ -2068,6 +2092,7 @@ const hubWsUrl =
     statusText.textContent = 'Abre las puertas encendidas y crúzalas.'
     say(`¡La puerta ${today} ya se puede abrir!`, 'door')
     nextUnlock = today < days.length ? nextUnlock + DAY_MS : NaN
+    factory?.setNextDoor(nextDoorInfo())
     window.setTimeout(refreshPrizes, Math.random() * 30_000)
   }
   const unlockTimer = window.setInterval(unlockTick, 1000)
@@ -2099,38 +2124,30 @@ const hubWsUrl =
     factory?.setPlacing(value)
   }
 
-  const closePanel = () => {
-    panel.hidden = true
-    root.classList.remove('has-panel')
-    panelVideo.pause()
-    panelVideo.removeAttribute('src')
-    // En táctil se sigue jugando; con ratón hay que volver a capturarlo con un clic
-    if (touch) setPaused(false)
+  const closePrize = () => {
+    prizeBox.hidden = true
+    root.classList.remove('has-prize')
   }
 
-  const openPanel = (day: number) => {
-    const data = byDay.get(day)!
-    $<HTMLImageElement>('[data-panel-image]').src = `/2026/chocolates/${day}.webp`
-    $('[data-panel-eyebrow]').textContent = `Casilla ${day} · ${day} de diciembre`
-    $('[data-panel-title]').textContent = `¡Fase ${day} superada! ${starsOf(day)}`
-    $('[data-panel-chocolate]').textContent =
-      `La figura n.º ${day} del calendario: búscala detrás de esta misma puerta en tu caja.`
-    const prize = $('[data-panel-prize]')
-    prize.classList.toggle('is-prize', !!data.prize)
-    prize.textContent = data.prize ?? 'Registra tu calendario y entra en la casilla para ver qué se sortea.'
-    if (data.prize) prize.append(Object.assign(document.createElement('small'), { textContent: PRIZE_NOTE }))
-    panelVideo.hidden = !data.video
-    if (data.video) {
-      panelVideo.src = `https://videos.bigibai.com/premios/${data.video}.mp4`
-      void panelVideo.play().catch(() => {})
-    }
-    const cta = $<HTMLAnchorElement>('[data-panel-cta]')
-    cta.href = `/casilla-${day}-diciembre`
-    cta.textContent = data.prize ? 'Ir a la casilla' : 'Ver la casilla y su premio'
-    panel.hidden = false
-    root.classList.add('has-panel')
+  const openPrize = (day: number) => {
+    const prize = byDay.get(day)?.prize
+    $('[data-prize-eyebrow]').textContent = `Fase ${day} superada · Premio de la casilla ${day}`
+    const stars = stats[day]?.stars ?? 0
+    prizeBox.querySelectorAll('[data-prize-stars] i').forEach((star, i) => star.classList.toggle('is-on', i < stars))
+    const category = $('[data-prize-category]')
+    category.hidden = !prize
+    category.textContent = prize?.category ?? ''
+    $('[data-prize-title]').textContent = prize?.title ?? 'Premio sorpresa'
+    const more = $<HTMLAnchorElement>('[data-prize-more]')
+    more.hidden = !prize
+    more.href = `/premios/${day}`
+    $('[data-prize-locked]').hidden = !!prize
+    prizeBox.hidden = false
+    root.classList.add('has-prize')
     setPaused(true)
     factory?.release()
+    prizeCard.focus()
+    audio.play('secret')
   }
 
   // Selector de mejora: no se cierra hasta gastar los puntos
@@ -2471,7 +2488,7 @@ const hubWsUrl =
   const celebrate = (day: number, stars: number, seconds: number, record: boolean) => {
     $('[data-victory-day]').textContent = `Fase ${day} superada`
     const prize = byDay.get(day)?.prize
-    $('[data-victory-prize]').textContent = prize ? `Se sortea: ${prize}` : ''
+    $('[data-victory-prize]').textContent = prize ? `Se sortea: ${prize.title}` : ''
     $('[data-victory-time]').textContent = `Tiempo: ${seconds} s${record ? ' · ¡Nuevo récord!' : ''}`
     victory.querySelectorAll('i').forEach((star, i) => star.classList.toggle('is-on', i < stars))
     showVictory(true)
@@ -2555,7 +2572,7 @@ const hubWsUrl =
           showVictory(false)
           factory?.leaveStage()
           factory?.setState(day, 'done')
-          offerLevelUp(() => openPanel(day))
+          offerLevelUp(() => openPrize(day))
         })
       }, VICTORY_MS)
     } else if (event.type === 'special') {
@@ -2605,7 +2622,10 @@ const hubWsUrl =
       audio.setMuted(!audio.muted)
       saveJson(SOUND_KEY, audio.muted ? 'off' : 'on')
       paintMute()
-    } else if ('close' in data) closePanel()
+    } else if ('continue' in data) {
+      closePrize()
+      resume()
+    }
     else if ('help' in data) setPaused(true)
     else if ('retry' in data) {
       showResult(false)
@@ -2657,7 +2677,11 @@ const hubWsUrl =
     }
   })
   root.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !panel.hidden) closePanel()
+    // Escape no permite capturar el ratón: en escritorio se queda en el menú de pausa
+    if (event.key === 'Escape' && !prizeBox.hidden) {
+      closePrize()
+      if (touch) setPaused(false)
+    }
     if (event.key === 'Escape' && !roomModal.hidden) closeRoomModal()
   })
 
@@ -2778,7 +2802,7 @@ const hubWsUrl =
   })
 
   window.addEventListener('keydown', (event) => {
-    if (event.repeat || stageDay || !roomModal.hidden || !panel.hidden || root.classList.contains('is-paused')) return
+    if (event.repeat || stageDay || !roomModal.hidden || !prizeBox.hidden || root.classList.contains('is-paused')) return
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return
     const key = event.code
     if (key === 'KeyZ') triggerEmote('wave')
@@ -2850,6 +2874,12 @@ const hubWsUrl =
   })
 
   const hour = Number(params.get('hora') ?? NaN)
+  const requestedDoor = Number(params.get('puerta') ?? NaN)
+  const initialDoor = Number.isInteger(requestedDoor) && byDay.has(requestedDoor) ? requestedDoor : 0
+  if (initialDoor) {
+    irisLevel = 1
+    drawIris()
+  }
 
   const stickKnob = stick.firstElementChild as HTMLElement
   let rootRect = root.getBoundingClientRect()
@@ -2871,6 +2901,8 @@ const hubWsUrl =
         hour: hour >= 0 && hour <= 24 ? hour : undefined,
         stats: levels,
         relics: [...relics],
+        nextDoor: nextDoorInfo(),
+        onSantaTalk,
         onRelic,
         onDoor,
         onSecret,
@@ -2898,6 +2930,15 @@ const hubWsUrl =
         },
       })
       root.classList.add('is-ready')
+      if (initialDoor) {
+        factory.goToDoor(initialDoor)
+        setPaused(false)
+        const clean = new URLSearchParams(location.search)
+        clean.delete('puerta')
+        history.replaceState(null, '', `${location.pathname}${clean.size ? `?${clean}` : ''}`)
+        openIris()
+        say(touch ? `Puerta ${initialDoor}` : `Puerta ${initialDoor} · Haz clic para mirar y entrar`)
+      }
       hub = createFactoryHubClient({
         wsUrl,
         getPose: () => factory?.getPose() ?? null,
@@ -2910,9 +2951,11 @@ const hubWsUrl =
         hub.connect({ room: hubPrefs.room || 'public', color: hubPrefs.color })
       }
       window.addEventListener('pagehide', () => hub?.dispose())
-      if (import.meta.env.DEV) Object.assign(window, { factory, audio, celebrate, hub })
+      if (import.meta.env.DEV) Object.assign(window, { factory, audio, celebrate, hub, openPrize })
     } catch (error) {
       console.error(error)
+      irisLevel = 0
+      drawIris()
       root.classList.add('no-webgl')
       $('.factory-loading').textContent =
         'Tu dispositivo no puede mostrar la fábrica en 3D. Abre las casillas desde el calendario de la portada.'

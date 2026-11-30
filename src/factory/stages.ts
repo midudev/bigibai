@@ -16,6 +16,38 @@ export const FIELD = { x: 48, y: 20, z: 48, hx: 9.5, hz: 15 }
 // El pasillo de la fase de correr se repite cada tantos bloques
 export const RUN_LOOP = 32
 
+export interface MovingPlatform {
+  x: number
+  y: number
+  z: number
+  ax: number
+  ay: number
+  az: number
+  hx: number
+  hz: number
+  speed: number
+  phase: number
+  // Si tiene switchId, aparece al golpear el interruptor correspondiente con la espada
+  switchId?: number
+}
+
+export interface CrumbleTile {
+  x: number
+  y: number
+  z: number
+  hx: number
+  hz: number
+}
+
+export interface BreakCrate {
+  x: number
+  y: number
+  z: number
+  kind: 'turbo' | 'heal' | 'switch'
+  switchId?: number
+  say?: string
+}
+
 export interface StageDef {
   day: number
   kind: StageKind
@@ -44,7 +76,11 @@ export interface StageDef {
   bonus: Vec3[]
   goal: Vec3 | null
   // Trampas del parkour: sopletes en los huecos y prensas sobre las plataformas
-  traps: { kind: 'jet' | 'press'; x: number; y: number; z: number; w: number; d: number; h: number; phase: number }[]
+  traps: { kind: 'jet' | 'press'; x: number; y: number; z: number; w: number; d: number; h: number; phase: number; switchId?: number }[]
+  // Plataformas móviles, galletas que se rompen al pisarlas y cajas/interruptores para golpear con la espada
+  platforms: MovingPlatform[]
+  crumbles: CrumbleTile[]
+  crates: BreakCrate[]
   coins: Vec3[]
   critters: { x: number; y: number; z: number; range: number; delay?: number }[]
   arena: { x: number; y: number; z: number; r: number } | null
@@ -76,7 +112,7 @@ interface Plan {
 const PLAN: Plan[] = [
   {
     kind: 'parkour', title: 'Parkour de la fábrica', weapon: 'sword', hearts: 4, hour: 13,
-    intro: 'Llega al regalo gigante sin caerte. Mide bien cuándo saltar: los sopletes queman y las prensas aplastan. Los bloques dorados guardan tu avance.',
+    intro: 'Cruza la línea de montaje hasta el regalo gigante. Rompe cajas sorpresa y pulsa interruptores con la espada, aprovecha cintas y camas elásticas y esquiva sopletes y prensas.',
   },
   {
     kind: 'boss', boss: 'pig', title: 'El Porcino de la Hucha', weapon: 'snow', hearts: 5, hour: 12,
@@ -239,6 +275,9 @@ export function buildStage(day: number): StageDef {
     bonus: [],
     goal: null,
     traps: [],
+    platforms: [],
+    crumbles: [],
+    crates: [],
     coins: [],
     critters: [],
     arena: null,
@@ -252,95 +291,177 @@ export function buildStage(day: number): StageDef {
   if (kind === 'ships') def.spawn = { x: FIELD.x, y: FIELD.y, z: FIELD.z + FIELD.hz - 4, yaw: 0 }
 
   if (kind === 'parkour') {
-    const themes = [
-      [B.FLOOR_B, B.STEEL_LIGHT],
-      [B.CHOC, B.CHOC_LIGHT],
-      [B.SNOW, B.VAT],
-      [B.PURPLE, B.TEAL],
-    ]
-    const [blockA, blockB] = themes[tier]
-    let x = 12
-    let y = 12
-    let z = 14
-    let dir = 1
-    let lateral = 0
-    // Cuánto sobresale la última plataforma en el sentido en que se construyó y de lado
-    let built = { along: 2, across: 2, alongX: true }
-    fill(x - 2, y, z - 2, x + 2, y, z + 2, B.CREAM)
-    def.spawn = { x: x + 0.5, y: y + 1, z: z + 0.5, yaw: -Math.PI / 2 }
-    def.checkpoints.push([x + 0.5, y + 1, z + 0.5])
-    const total = 14 + tier * 5
-    for (let i = 1; i <= total; i++) {
-      // Serpentea por filas para no salirse del mundo ni cruzarse consigo mismo
-      if (!lateral && (x + dir * 12 > 88 || x + dir * 12 < 8)) {
-        lateral = 2
-        dir = -dir
-      }
-      const dx = lateral ? 0 : dir
-      const dz = lateral ? 1 : 0
-      if (lateral) lateral--
-      const last = i === total
-      // El borde desde el que se salta depende de si se sigue recto o se gira
-      const reach = (dx !== 0) === built.alongX ? built.along : built.across
-      // Arriba del todo ya no hay camas elásticas: no queda altura para la siguiente plataforma
-      const special = last ? '' : i % 5 === 3 && y <= 18 ? 'bounce' : i % 5 === 1 && tier > 0 ? 'belt' : ''
-      const golden = !last && i % 6 === 0
-      const shape = rand()
-      let gap = 1 + Math.floor(rand() * (tier > 1 ? 3 : 2))
-      // Tras una cama elástica o un salto largo se aterriza siempre en una plataforma amplia
-      const roomy = golden || last || special === 'bounce' || gap === 3
-      const single = tier > 1 && shape > 0.75 && !roomy
-      const beam = !single && !roomy && shape > 0.45 + (tier > 1 ? 0 : 0.25)
-      const half = last ? 2 : special === 'belt' ? 3 : single ? 0 : 1
-      const wide = special === 'belt' || beam ? 0 : half
-      let rise = pick([-1, 0, 0, 1])
-      // Los saltos de tres bloques piden carrerilla: nunca hacia arriba ni contra una cinta
-      if (rise > 0 || special === 'belt') gap = Math.min(gap, 2)
-      if (y + rise < 6 || y + rise > 24) rise = 0
-      if (special === 'bounce') {
-        // Cama elástica en el borde: la siguiente plataforma queda cinco bloques más arriba
-        set(x + dx * reach, y, z + dz * reach, B.BOUNCE)
-        def.route.push([x + dx * reach + 0.5, y + 1, z + dz * reach + 0.5])
-        rise = 5
-      }
-      x += dx * (reach + gap + half + 1)
-      z += dz * (reach + gap + half + 1)
-      y += rise
-      built = { along: half, across: wide, alongX: dx !== 0 }
-      def.route.push([x + 0.5, y + 1, z + 0.5])
-      if ([0.25, 0.5, 0.75].some((part) => i === Math.round(total * part))) def.bonus.push([x + 0.5, y + 3.7, z + 0.5])
-      if (last || i % 5 === 2 || (i % 5 === 1 && i > 1 && !special)) {
-        // Soplete en mitad del hueco: se cruza cuando se apaga
-        const back = half + (gap + 1) / 2
-        def.traps.push({
-          kind: 'jet', x: x + 0.5 - dx * back, y: Math.min(y, y - rise) + 0.5, z: z + 0.5 - dz * back,
-          w: dx ? 0.7 : 3, d: dx ? 3 : 0.7, h: Math.abs(rise) + 5, phase: i * 0.8,
-        })
-      } else if (!golden && !special && i % 5 === 4) {
-        // Prensa que cubre la plataforma entera, nunca junto a un soplete
-        def.traps.push({
-          kind: 'press', x: x + 0.5, y: y + 1, z: z + 0.5,
-          w: (dx ? half : wide) * 2 + 1, d: (dz ? half : wide) * 2 + 1, h: 0, phase: i * 0.8,
-        })
-      }
-      if (special === 'belt') {
-        // Una cinta larga y estrecha que empuja hacia atrás
-        const belt = dx > 0 ? B.BELT_XN : dx < 0 ? B.BELT_XP : B.BELT_ZN
-        for (let n = -3; n <= 3; n++) set(x + dx * n, y, z + dz * n, belt)
-        continue
-      }
-      // Plataforma cuadrada, o una viga estrecha en el sentido de la marcha
-      const block = last ? B.CREAM : golden ? B.GOLD : i % 2 ? blockA : blockB
-      fill(x - (dx ? half : wide), y, z - (dz ? half : wide), x + (dx ? half : wide), y, z + (dz ? half : wide), block)
-      if (last) {
-        fill(x, y, z - 2, x, y, z + 2, B.RED)
-        fill(x - 2, y, z, x + 2, y, z, B.RED)
-        def.goal = [x + 0.5, y + 2.2, z + 0.5]
-      } else if (golden) {
-        set(x, y, z, B.GLOW)
-        def.checkpoints.push([x + 0.5, y + 1, z + 0.5])
+    // Recorrido artesanal en tres actos por la línea de montaje de la fábrica:
+    // 1) Línea de montaje (cinta turbo, plataforma móvil, galletas quebradizas y desvío elástico)
+    // 2) Taller de chocolate y prensas (cama elástica, interruptor con espada, cinta a contracorriente y elevadores)
+    // 3) Torre del regalo gigante (cadena doble de trampolines con bonus en el aire, sprint final y podio)
+
+    // --- ACTO 1: LA LÍNEA DE MONTAJE (+X a lo largo de z = 24, y = 12) ---
+    // Plataforma inicial con lazo rojo y arco de bastones de caramelo
+    fill(14, 12, 22, 18, 12, 26, B.CREAM)
+    fill(16, 12, 22, 16, 12, 26, B.RED)
+    fill(14, 12, 24, 18, 12, 24, B.RED)
+    for (const az of [22, 26]) {
+      fill(18, 13, az, 18, 16, az, B.CANDY)
+      set(18, 17, az, B.GLOW)
+    }
+    fill(18, 17, 23, 18, 17, 25, B.RED)
+    def.spawn = { x: 16.5, y: 13, z: 24.5, yaw: -Math.PI / 2 }
+    def.checkpoints.push([16.5, 13, 24.5])
+
+    // Plataforma 1: salto de calentamiento + caja sorpresa turbo para estrenar la espada
+    fill(21, 12, 23, 24, 12, 25, B.FLOOR_B)
+    for (const z of [23, 25]) fill(21, 12, z, 24, 12, z, B.STEEL_LIGHT)
+    def.crates.push({ x: 23.0, y: 13, z: 24.5, kind: 'turbo', say: '¡Turbo de chocolate! Más velocidad' })
+    def.route.push([22.5, 13, 24.5])
+
+    // Plataforma 2: cinta transportadora a favor (+X) bajo un arco de tuberías de la fábrica
+    fill(27, 12, 23, 33, 12, 25, B.STEEL_LIGHT)
+    fill(27, 12, 24, 33, 12, 24, B.BELT_XP)
+    for (const pz of [21, 27]) {
+      fill(30, 10, pz, 30, 17, pz, B.PIPE)
+      set(30, 14, pz, B.PIPE_BLUE)
+    }
+    fill(30, 18, 21, 30, 18, 27, B.PIPE)
+    set(30, 18, 24, B.GLOW)
+    def.route.push([30.5, 13, 24.5])
+
+    // Soplete en el hueco tras la cinta turbo
+    def.traps.push({ kind: 'jet', x: 35.5, y: 12.5, z: 24.5, w: 0.7, d: 3, h: 5, phase: 0.4 })
+
+    // Plataforma 3: aterrizaje amplio con cama elástica lateral hacia el Bonus #1
+    fill(37, 12, 22, 41, 12, 26, B.FLOOR_B)
+    fill(38, 12, 23, 40, 12, 25, B.STEEL_LIGHT)
+    set(39, 12, 22, B.BOUNCE)
+    // Balcón dorado lateral para la primera chocolatina dorada
+    fill(38, 16, 16, 40, 16, 18, B.CHOC_LIGHT)
+    set(39, 16, 17, B.GOLD)
+    set(38, 17, 16, B.GLOW)
+    set(40, 17, 16, B.GLOW)
+    def.bonus.push([39.5, 18.2, 17.5])
+    def.route.push([39.5, 13, 24.5])
+
+    // Hueco 4: plataforma móvil horizontal con balizas luminosas debajo
+    for (const bx of [43, 50]) {
+      fill(bx, 9, 24, bx, 10, 24, B.STEEL_DARK)
+      set(bx, 11, 24, B.TEAL)
+    }
+    def.platforms.push({ x: 46.5, y: 12, z: 24.5, ax: 2.6, ay: 0, az: 0, hx: 1.6, hz: 1.6, speed: 1.55, phase: 0 })
+    def.route.push([46.5, 13, 24.5])
+
+    // Plataforma 4 + puente de galletas quebradizas (se rompen al pisarlas)
+    fill(52, 12, 23, 54, 12, 25, B.CHOC)
+    set(53, 12, 24, B.CHOC_LIGHT)
+    def.route.push([53.5, 13, 24.5])
+    for (const cx of [56.5, 59.5, 62.5]) {
+      def.crumbles.push({ x: cx, y: 12, z: 24.5, hx: 1.15, hz: 1.15 })
+      def.route.push([cx, 13, 24.5])
+    }
+
+    // Punto de control 1: Plaza Dorada + caja corazón/turbo + cama elástica hacia el Acto 2
+    fill(65, 12, 22, 69, 12, 26, B.GOLD)
+    set(67, 12, 24, B.GLOW)
+    for (const cx of [65, 69]) {
+      set(cx, 13, 22, B.CANDY)
+      set(cx, 14, 22, B.GLOW)
+    }
+    set(67, 12, 26, B.BOUNCE)
+    def.checkpoints.push([67.5, 13, 24.5])
+    def.crates.push({ x: 68.4, y: 13, z: 23.0, kind: 'heal' })
+    def.route.push([67.5, 13, 24.5], [67.5, 13, 26.5])
+
+    // --- ACTO 2: EL TALLER DE CHOCOLATE Y PRENSAS (+Z a lo largo de x = 67, y = 17..21) ---
+    // Plataforma 5: cubierta de chocolate tras el salto elástico (+5 de altura)
+    fill(65, 17, 30, 69, 17, 34, B.CHOC)
+    fill(66, 17, 31, 68, 17, 33, B.CHOC_LIGHT)
+    for (const cx of [65, 69]) for (const cz of [30, 34]) set(cx, 17, cz, B.PINK)
+    def.route.push([67.5, 18, 32.5])
+
+    // Plataforma 6: pasarela con prensa, cinta a contracorriente e interruptor para la espada
+    fill(66, 17, 37, 68, 17, 40, B.CHOC_LIGHT)
+    fill(66, 17, 41, 68, 17, 44, B.BELT_ZN)
+    fill(66, 17, 45, 68, 17, 47, B.CHOC)
+    // Saliente lateral con el interruptor que apaga la prensa 2 y activa el puente hacia el Bonus #2
+    set(65, 17, 41, B.STEEL_LIGHT)
+    def.crates.push({
+      x: 65.5, y: 18, z: 41.5, kind: 'switch', switchId: 1,
+      say: '¡Interruptor activado! Prensa apagada y puente al bonus',
+    })
+    def.traps.push({ kind: 'press', x: 67.5, y: 18, z: 38.5, w: 3, d: 3, h: 0, phase: 0.2 })
+    def.traps.push({ kind: 'press', x: 67.5, y: 18, z: 46.0, w: 3, d: 3, h: 0, phase: 1.8, switchId: 1 })
+    // Plataforma puente que se materializa al golpear el interruptor 1 + balcón del Bonus #2
+    def.platforms.push({ x: 70.5, y: 17, z: 46.0, ax: 0, ay: 0, az: 0, hx: 1.3, hz: 1.3, speed: 0, phase: 0, switchId: 1 })
+    fill(72, 17, 45, 74, 17, 47, B.GOLD)
+    set(73, 17, 46, B.GLOW)
+    def.bonus.push([73.5, 19.2, 46.5])
+    def.route.push([67.5, 18, 38.5], [67.5, 18, 43.0], [67.5, 18, 46.5])
+
+    // Hueco 7: doble ascensor móvil (lateral + vertical) con un soplete en medio
+    def.platforms.push({ x: 67.5, y: 17, z: 50.5, ax: 2.3, ay: 0, az: 0, hx: 1.6, hz: 1.6, speed: 1.45, phase: 0.5 })
+    def.traps.push({ kind: 'jet', x: 67.5, y: 17.5, z: 53.0, w: 3.6, d: 0.7, h: 5.5, phase: 1.1 })
+    def.platforms.push({ x: 67.5, y: 19, z: 55.5, ax: 0, ay: 1.5, az: 0, hx: 1.6, hz: 1.6, speed: 1.6, phase: 1.2 })
+    def.route.push([67.5, 18, 50.5], [67.5, 20, 55.5])
+
+    // Punto de control 2: Mirador de Caramelo (gira hacia -X por z = 61)
+    fill(65, 21, 59, 69, 21, 63, B.GOLD)
+    set(67, 21, 61, B.GLOW)
+    for (const cz of [59, 63]) {
+      set(69, 22, cz, B.CANDY)
+      set(69, 23, cz, B.GLOW)
+    }
+    set(65, 21, 61, B.BOUNCE)
+    def.checkpoints.push([67.5, 22, 61.5])
+    def.route.push([67.5, 22, 61.5], [65.5, 22, 61.5])
+
+    // --- ACTO 3: LA TORRE DEL REGALO GIGANTE (-X a lo largo de z = 61, y = 25..28) ---
+    // Cadena doble de camas elásticas con Bonus #3 flotando en el punto más alto del segundo salto
+    fill(57, 25, 60, 60, 25, 62, B.CREAM)
+    fill(58, 25, 60, 59, 25, 62, B.RED)
+    set(57, 25, 61, B.BOUNCE)
+    def.route.push([59.0, 26, 61.5], [57.5, 26, 61.5])
+
+    def.bonus.push([54.2, 30.6, 61.5])
+
+    // Plataforma aérea B + caja turbo final + par de galletas quebradizas
+    fill(48, 28, 59, 51, 28, 63, B.CHOC)
+    fill(49, 28, 60, 50, 28, 62, B.GOLD)
+    def.crates.push({ x: 49.0, y: 29, z: 61.5, kind: 'turbo', say: '¡Turbo final hacia el regalo!' })
+    def.route.push([50.0, 29, 61.5])
+
+    for (const cx of [45.5, 42.5]) {
+      def.crumbles.push({ x: cx, y: 28, z: 61.5, hx: 1.2, hz: 1.2 })
+      def.route.push([cx, 29, 61.5])
+    }
+
+    // Última prensa y último soplete antes de la recta final
+    fill(37, 28, 60, 39, 28, 62, B.STEEL_LIGHT)
+    def.traps.push({ kind: 'press', x: 38.5, y: 29, z: 61.5, w: 3, d: 3, h: 0, phase: 0.9 })
+    def.traps.push({ kind: 'jet', x: 35.5, y: 28.5, z: 61.5, w: 0.7, d: 3, h: 5, phase: 2.0 })
+    def.route.push([38.5, 29, 61.5])
+
+    // Recta final: cinta turbo hacia -X con faroles festivos
+    fill(28, 28, 60, 34, 28, 62, B.STEEL_LIGHT)
+    fill(28, 28, 61, 34, 28, 61, B.BELT_XN)
+    for (const px of [33, 29]) {
+      for (const pz of [59, 63]) {
+        fill(px, 28, pz, px, 30, pz, B.CANDY)
+        set(px, 31, pz, B.GLOW)
       }
     }
+    def.route.push([31.5, 29, 61.5])
+
+    // Podio del Regalo Gigante
+    fill(20, 28, 58, 24, 28, 64, B.CREAM)
+    fill(22, 28, 58, 22, 28, 64, B.RED)
+    fill(20, 28, 61, 24, 28, 61, B.RED)
+    for (const px of [20, 24]) {
+      for (const pz of [58, 64]) {
+        fill(px, 29, pz, px, 32, pz, B.CANDY)
+        set(px, 33, pz, B.GLOW)
+      }
+    }
+    def.goal = [22.5, 30.2, 61.5]
+    def.route.push([22.5, 29, 61.5])
   }
 
   if (kind === 'climb') {

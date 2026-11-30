@@ -423,6 +423,59 @@ const MODEL_BUILDERS = {
     press.box(-0.15, 1.5, -0.15, 0.3, 14, 0.3, 0x8a90a0)
     return press.build()
   },
+  platform: () => {
+    const plat = new Voxels(69)
+    // Superficie superior en y = 1 para alinear con el tope de los bloques
+    plat.box(-0.5, 0.35, -0.5, 1, 0.65, 1, 0x2c62b8)
+    plat.box(-0.46, 0.88, -0.46, 0.92, 0.12, 0.92, 0xf8d02a, flat)
+    plat.box(-0.52, 0.25, -0.52, 1.04, 0.18, 1.04, 0xf8b132)
+    plat.box(-0.32, 0.05, -0.32, 0.64, 0.2, 0.64, 0x21c7b0, glow)
+    return plat.build()
+  },
+  crumble: () => {
+    const tile = new Voxels(70)
+    // Galleta de barquillo crujiente: se tambalea y cae al pisarla
+    tile.box(-0.5, 0.42, -0.5, 1, 0.58, 1, 0xb5733a)
+    tile.box(-0.46, 0.92, -0.46, 0.92, 0.08, 0.92, 0xd99b56, flat)
+    tile.box(-0.48, 0.34, -0.48, 0.96, 0.12, 0.96, 0x7a4428)
+    tile.box(-0.12, 0.94, -0.48, 0.24, 0.07, 0.96, 0x5a2d1a, flat)
+    tile.box(-0.48, 0.94, -0.12, 0.96, 0.07, 0.24, 0x5a2d1a, flat)
+    return tile.build()
+  },
+  crateTurbo: () => {
+    const box = new Voxels(71)
+    box.box(-0.48, 0, -0.48, 0.96, 0.96, 0.96, 0xf8b132)
+    box.box(-0.14, -0.02, -0.5, 0.28, 1, 1, 0x21c7b0, glow)
+    box.box(-0.5, -0.02, -0.14, 1, 1, 0.28, 0x21c7b0, glow)
+    box.box(-0.24, 0.96, -0.1, 0.48, 0.24, 0.2, 0x6fd3ff, glow)
+    return box.build()
+  },
+  crateHeal: () => {
+    const box = new Voxels(72)
+    box.box(-0.48, 0, -0.48, 0.96, 0.96, 0.96, 0xf2e6c9)
+    box.box(-0.14, -0.02, -0.5, 0.28, 1, 1, 0xc8323c, glow)
+    box.box(-0.5, -0.02, -0.14, 1, 1, 0.28, 0xc8323c, glow)
+    box.box(-0.24, 0.96, -0.1, 0.48, 0.24, 0.2, 0xf08bb4, glow)
+    return box.build()
+  },
+  switchRed: () => {
+    const sw = new Voxels(73)
+    sw.box(-0.26, 0, -0.26, 0.52, 0.9, 0.52, 0x33363f)
+    sw.box(-0.4, 0.85, -0.4, 0.8, 0.8, 0.8, 0x4a4e5e)
+    sw.box(-0.44, 0.98, -0.28, 0.88, 0.54, 0.56, 0xff2a3a, glow)
+    sw.box(-0.28, 0.98, -0.44, 0.56, 0.54, 0.88, 0xff2a3a, glow)
+    sw.box(-0.22, 1.65, -0.22, 0.44, 0.2, 0.44, 0xff6b78, glow)
+    return sw.build()
+  },
+  switchGreen: () => {
+    const sw = new Voxels(74)
+    sw.box(-0.26, 0, -0.26, 0.52, 0.9, 0.52, 0x33363f)
+    sw.box(-0.4, 0.85, -0.4, 0.8, 0.8, 0.8, 0x4a4e5e)
+    sw.box(-0.44, 0.98, -0.28, 0.88, 0.54, 0.56, 0x3ddc6a, glow)
+    sw.box(-0.28, 0.98, -0.44, 0.56, 0.54, 0.88, 0x3ddc6a, glow)
+    sw.box(-0.22, 1.65, -0.22, 0.44, 0.2, 0.44, 0x8dffb0, glow)
+    return sw.build()
+  },
   camera: () => {
     // Cámara del directo: mira hacia +z
     const camera = new Voxels(57)
@@ -1196,6 +1249,9 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
     shade.scale.set(t.w - 0.1, 1, t.d - 0.1)
     return shade
   })
+  const switched = new Set<number>()
+  let turbo = 0
+  let turboSpark = 0
   const inside = (t: { x: number; z: number; w: number; d: number }, margin: number) =>
     Math.abs(pos.x - t.x) < t.w / 2 + margin && Math.abs(pos.z - t.z) < t.d / 2 + margin
   const updateTraps = () => {
@@ -1203,6 +1259,10 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
       let fn = 0
       for (let i = 0; i < jets.length; i++) {
         const t = jets[i]
+        if (t.switchId !== undefined && switched.has(t.switchId)) {
+          slots.setColorAt(i, SLOT_COLD)
+          continue
+        }
         const at = (time * hard + t.phase) % JET_CYCLE
         const lit = at - JET.off - JET.warn
         // Al apagarse, las últimas llamas siguen subiendo
@@ -1254,6 +1314,12 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
       slots.instanceColor!.needsUpdate = true
     }
     presses.forEach((t, i) => {
+      if (t.switchId !== undefined && switched.has(t.switchId)) {
+        t.down = false
+        rams!.setMatrixAt(i, m4.compose(p.set(t.x, t.y + PRESS.lift, t.z), q.identity(), s.set(t.w - 0.1, 1, t.d - 0.1)))
+        shades[i].material.opacity = 0.08
+        return
+      }
       const at = (time * hard + t.phase) % (PRESS.up + PRESS.warn + PRESS.fall + PRESS.down + PRESS.rise)
       const fall = at - PRESS.up - PRESS.warn
       const rise = fall - PRESS.fall - PRESS.down
@@ -1274,6 +1340,164 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
       if (lift < 1.7 && !ended && inside(t, 0.2) && pos.y > t.y - 0.6 && pos.y < t.y + 1.5) ctx.hurt(0, 0)
     })
     if (rams) rams.instanceMatrix.needsUpdate = true
+  }
+
+  // Plataformas móviles del parkour: llevan al jugador encima suavemente
+  const plats = def.platforms.map((item) => ({
+    ...item,
+    cx: item.x,
+    cy: item.y,
+    cz: item.z,
+    dx: 0,
+    dy: 0,
+    dz: 0,
+    pop: item.switchId === undefined ? 1 : 0,
+  }))
+  const platMesh = plats.length ? add(new InstancedMesh(models.platform, ctx.mat, plats.length)) : null
+  const updatePlatforms = (dt: number) => {
+    if (!platMesh) return
+    let n = 0
+    for (const pl of plats) {
+      const active = pl.switchId === undefined || switched.has(pl.switchId)
+      if (!active) {
+        pl.dx = pl.dy = pl.dz = 0
+        continue
+      }
+      pl.pop = Math.min(1, pl.pop + dt * 4)
+      const prevX = pl.cx
+      const prevY = pl.cy
+      const prevZ = pl.cz
+      const wave = pl.speed ? Math.sin(time * pl.speed + pl.phase) : 0
+      pl.cx = pl.x + wave * pl.ax
+      pl.cy = pl.y + wave * pl.ay
+      pl.cz = pl.z + wave * pl.az
+      pl.dx = pl.cx - prevX
+      pl.dy = pl.cy - prevY
+      pl.dz = pl.cz - prevZ
+      const sc = pl.pop < 1 ? 0.2 + 0.8 * Math.sin(pl.pop * Math.PI * 0.5) : 1
+      platMesh.setMatrixAt(n++, m4.compose(p.set(pl.cx, pl.cy, pl.cz), q.identity(), s.set(pl.hx * 2 * sc, sc, pl.hz * 2 * sc)))
+    }
+    platMesh.count = n
+    if (n > 0) platMesh.instanceMatrix.needsUpdate = true
+  }
+
+  // Galletas quebradizas: tiemblan al pisarlas, caen un momento y reaparecen
+  const CRUMBLE_WARN = 0.65
+  const CRUMBLE_GONE = 2.4
+  const crumbles = def.crumbles.map((item) => ({
+    ...item,
+    state: 'solid' as 'solid' | 'shaking' | 'gone',
+    t: 0,
+    pop: 1,
+    crumbT: 0,
+  }))
+  const crumbleMesh = crumbles.length ? add(new InstancedMesh(models.crumble, ctx.mat, crumbles.length)) : null
+  const updateCrumbles = (dt: number) => {
+    if (!crumbleMesh) return
+    let n = 0
+    for (const cr of crumbles) {
+      if (cr.state === 'shaking') {
+        cr.t -= dt
+        cr.crumbT -= dt
+        if (cr.crumbT <= 0) {
+          cr.crumbT = 0.14
+          ctx.burst(cr.x - 0.5, cr.y + 0.2, cr.z - 0.5, 0xb5733a, 3)
+        }
+        if (cr.t <= 0) {
+          cr.state = 'gone'
+          cr.t = CRUMBLE_GONE
+          ctx.sound('slam')
+          ctx.burst(cr.x - 0.5, cr.y + 0.4, cr.z - 0.5, 0xd99b56, 12)
+        }
+      } else if (cr.state === 'gone') {
+        cr.t -= dt
+        if (cr.t <= 0) {
+          cr.state = 'solid'
+          cr.pop = 0
+        }
+        continue
+      } else if (cr.pop < 1) {
+        cr.pop = Math.min(1, cr.pop + dt * 5)
+      }
+      const jitter = cr.state === 'shaking' ? Math.sin(time * 58) * 0.08 : 0
+      const drop = cr.state === 'shaking' ? (1 - cr.t / CRUMBLE_WARN) * 0.15 : 0
+      const sc = cr.pop < 1 ? 0.2 + 0.8 * Math.sin(cr.pop * Math.PI * 0.5) : 1
+      crumbleMesh.setMatrixAt(
+        n++,
+        m4.compose(p.set(cr.x + jitter, cr.y - drop, cr.z - jitter * 0.6), q.identity(), s.set(cr.hx * 2 * sc, sc, cr.hz * 2 * sc))
+      )
+    }
+    crumbleMesh.count = n
+    if (n > 0) crumbleMesh.instanceMatrix.needsUpdate = true
+  }
+
+  // Cajas sorpresa e interruptores golpeables con la espada
+  const crates = def.crates.map((item) => {
+    const mesh = add(
+      new Mesh(
+        item.kind === 'turbo' ? models.crateTurbo : item.kind === 'heal' ? models.crateHeal : models.switchRed,
+        ctx.mat
+      )
+    )
+    mesh.position.set(item.x, item.y, item.z)
+    const entry = { ...item, mesh, active: true, done: false }
+    const target: Target = {
+      x: item.x,
+      y: item.y + (item.kind === 'switch' ? 1.1 : 0.6),
+      z: item.z,
+      r: 0.95,
+      hit: () => {
+        if (!entry.active) return
+        if (entry.kind === 'switch') {
+          entry.active = false
+          entry.done = true
+          mesh.geometry = models.switchGreen
+          if (entry.switchId !== undefined) switched.add(entry.switchId)
+          ctx.sound('checkpoint')
+          ctx.sound('clang')
+          ctx.shake(0.16)
+          ctx.burst(entry.x - 0.5, entry.y + 1.0, entry.z - 0.5, 0x3ddc6a, 18)
+          ctx.say(entry.say ?? '¡Interruptor activado!')
+          return
+        }
+        entry.active = false
+        mesh.visible = false
+        ctx.sound('hit')
+        ctx.sound('coin')
+        ctx.shake(0.14)
+        if (entry.kind === 'heal' && ctx.heal()) {
+          ctx.burst(entry.x - 0.5, entry.y + 0.4, entry.z - 0.5, 0xf08bb4, 20)
+          ctx.say(entry.say ?? '¡Corazón extra!')
+        } else {
+          turbo = 5.5
+          ctx.burst(entry.x - 0.5, entry.y + 0.4, entry.z - 0.5, 0x21c7b0, 20)
+          ctx.say(entry.say ?? '¡Turbo de chocolate! Más velocidad')
+        }
+      },
+    }
+    targets.push(target)
+    return entry
+  })
+  const updateCrates = (dt: number) => {
+    if (turbo > 0) {
+      turbo = Math.max(0, turbo - dt)
+      turboSpark -= dt
+      if (turboSpark <= 0) {
+        turboSpark = 0.08
+        ctx.burst(pos.x - 0.5, pos.y + 0.2, pos.z - 0.5, 0x21c7b0, 2)
+      }
+    }
+    for (let i = 0; i < crates.length; i++) {
+      const c = crates[i]
+      if (!c.active) continue
+      if (c.kind === 'switch') {
+        c.mesh.rotation.y = Math.sin(time * 2 + i) * 0.15
+      } else {
+        c.mesh.position.y = c.y + 0.12 + Math.sin(time * 3.2 + i) * 0.12
+        c.mesh.rotation.y = time * 1.4 + i
+        ctx.blob(c.x, c.y, c.z, 0.55)
+      }
+    }
   }
 
   // La cámara del directo: cuando está en rojo no hay que moverse
@@ -1558,6 +1782,9 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
       updateGlobe(dt)
       updateMarbles(dt)
       updateTraps()
+      updatePlatforms(dt)
+      updateCrumbles(dt)
+      updateCrates(dt)
       updateLive(dt)
       updateStorm(dt)
       updateNumbers(dt)
@@ -1603,6 +1830,49 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
           ctx.lose()
         }
       }
+    },
+    // Plataformas móviles y galletas quebradizas: sostienen y arrastran al jugador
+    ride(pPos: Vector3, pVel: Vector3, half: number) {
+      if (pVel.y > 0.1) return false
+      for (const pl of plats) {
+        if (pl.switchId !== undefined && !switched.has(pl.switchId)) continue
+        const top = pl.cy + 1
+        if (
+          Math.abs(pPos.x - pl.cx) <= pl.hx + half &&
+          Math.abs(pPos.z - pl.cz) <= pl.hz + half &&
+          pPos.y <= top + 0.28 &&
+          pPos.y >= top - 0.55
+        ) {
+          pPos.y = top
+          pPos.x += pl.dx
+          pPos.z += pl.dz
+          pVel.y = 0
+          return true
+        }
+      }
+      for (const cr of crumbles) {
+        if (cr.state === 'gone') continue
+        const top = cr.y + 1
+        if (
+          Math.abs(pPos.x - cr.x) <= cr.hx + half &&
+          Math.abs(pPos.z - cr.z) <= cr.hz + half &&
+          pPos.y <= top + 0.25 &&
+          pPos.y >= top - 0.55
+        ) {
+          pPos.y = top
+          pVel.y = 0
+          if (cr.state === 'solid') {
+            cr.state = 'shaking'
+            cr.t = CRUMBLE_WARN
+            cr.crumbT = 0
+          }
+          return true
+        }
+      }
+      return false
+    },
+    boost() {
+      return turbo > 0
     },
     // Estado para las pruebas automáticas
     peek() {

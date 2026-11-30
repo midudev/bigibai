@@ -69,6 +69,55 @@ export function buildYeti() {
   return v.build()
 }
 
+// Papá Noel: espera junto a la próxima puerta en abrirse y avisa de cuánto falta
+export function buildSanta() {
+  const v = new Voxels(403)
+  const red = 0xc8323c
+  const white = 0xf5f7ff
+  const belt = 0x1e202c
+  const gold = 0xf8b132
+  const skin = 0xf0c39a
+  // Botas negras y piernas
+  for (const x of [-0.26, 0.06]) {
+    v.box(x, 0, -0.14, 0.2, 0.22, 0.32, belt)
+    v.box(x, 0.22, -0.12, 0.2, 0.16, 0.24, red)
+  }
+  // Abrigo rojo con barriguita y ribete blanco
+  v.box(-0.34, 0.36, -0.24, 0.68, 0.1, 0.5, white)
+  v.box(-0.32, 0.46, -0.22, 0.64, 0.56, 0.46, red)
+  v.box(-0.07, 0.46, 0.24, 0.14, 0.56, 0.03, white, flat)
+  // Cinturón negro y hebilla dorada
+  v.box(-0.34, 0.56, -0.24, 0.68, 0.12, 0.5, belt)
+  v.box(-0.1, 0.54, 0.24, 0.2, 0.16, 0.04, gold, glow)
+  // Brazos con puños blancos y manoplas
+  for (const side of [-1, 1]) {
+    const x = side < 0 ? -0.52 : 0.32
+    v.box(x, 0.56, -0.12, 0.2, 0.42, 0.24, red)
+    v.box(x - 0.01, 0.48, -0.13, 0.22, 0.1, 0.26, white)
+    v.box(x + 0.02, 0.38, -0.09, 0.16, 0.12, 0.18, belt)
+  }
+  // Cabeza y cara sonrosada
+  v.box(-0.24, 1.02, -0.22, 0.48, 0.44, 0.44, skin)
+  // Barba blanca mullida y bigote
+  v.box(-0.26, 0.88, 0.16, 0.52, 0.24, 0.14, white)
+  v.box(-0.18, 0.78, 0.18, 0.36, 0.12, 0.12, white)
+  v.box(-0.22, 1.08, 0.22, 0.44, 0.08, 0.08, white)
+  // Ojos, mejillas y nariz roja
+  for (const x of [-0.14, 0.06]) {
+    v.box(x, 1.24, 0.22, 0.08, 0.09, 0.02, INK, glow)
+    v.box(x + 0.015, 1.3, 0.235, 0.025, 0.025, 0.01, 0xffffff, glow)
+  }
+  for (const x of [-0.21, 0.15]) v.box(x, 1.16, 0.22, 0.06, 0.05, 0.015, 0xf08bb4, flat)
+  v.box(-0.045, 1.15, 0.23, 0.09, 0.07, 0.07, 0xe04848, flat)
+  // Gorro de Papá Noel con borde blanco y pompón caído hacia un lado
+  v.box(-0.28, 1.42, -0.26, 0.56, 0.12, 0.52, white)
+  v.box(-0.22, 1.54, -0.2, 0.44, 0.16, 0.4, red)
+  v.box(-0.14, 1.7, -0.14, 0.32, 0.14, 0.28, red)
+  v.box(0.08, 1.76, -0.1, 0.2, 0.12, 0.2, red)
+  v.box(0.22, 1.68, -0.08, 0.14, 0.14, 0.14, white)
+  return v.build()
+}
+
 // Recorrido de Galletín: sale de la casa de jengibre, da la vuelta por la aldea y vuelve a meterse
 const ROUTE: [number, number][] = [[42.5, 97.2], [60.5, 97.5], [61.5, 86.5], [50.5, 86.5], [50.5, 97.4], [42.5, 97.2]]
 const SPEED = 2.4
