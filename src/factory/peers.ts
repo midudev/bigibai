@@ -240,8 +240,9 @@ export function createPeersRenderer(opts: {
         existing.color = peer.color
         existing.labelTex.dispose()
         existing.labelTex = makeLabelTexture(peer.name, peer.color)
+        const hadMap = existing.labelMat.map !== null
         existing.labelMat.map = existing.labelTex
-        existing.labelMat.needsUpdate = true
+        if (!hadMap) existing.labelMat.needsUpdate = true
       }
     }
   }
@@ -252,9 +253,10 @@ export function createPeersRenderer(opts: {
     visual.emote = emote
     visual.emoteTimer = EMOTE_DURATION
     const tex = getEmoteTex(emote)
+    const hadMap = visual.emoteMat.map !== null
     visual.emoteTex = tex
     visual.emoteMat.map = tex
-    visual.emoteMat.needsUpdate = true
+    if (!hadMap) visual.emoteMat.needsUpdate = true
   }
 
   const writeLimb = (

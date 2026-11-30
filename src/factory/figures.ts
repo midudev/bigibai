@@ -8,7 +8,7 @@ const MAX_WIDTH = 3.1
 const MAX_DEPTH = 4
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const
 // Todas las caras leen el mismo texel de la textura de ruido: el color sale de la imagen
-const UV: [number, number][] = Array(4).fill([0.5 / 16, 0.5 / 16])
+const UV_COORD = 0.5 / 16
 // Luz de farola que reciben de noche aunque no tengan una cerca
 const LIT = 0.5
 
@@ -50,6 +50,21 @@ function buildFigure(px: Uint8ClampedArray, w: number, h: number, size: number):
 
   const vox = new Voxels()
   const hw = (w * size) / 2
+  const emitSide = (
+    dx: number, dy: number,
+    x0: number, x1: number, y0: number, y1: number,
+    za: number, zb: number, hex: number
+  ) => {
+    if (dx > 0) {
+      vox.alignedQuad(x1, y0, zb, x1, y0, za, x1, y1, za, x1, y1, zb, 1, 0, 0, UV_COORD, UV_COORD, hex, 1.45, LIT)
+    } else if (dx < 0) {
+      vox.alignedQuad(x0, y0, za, x0, y0, zb, x0, y1, zb, x0, y1, za, -1, 0, 0, UV_COORD, UV_COORD, hex, 1.45, LIT)
+    } else if (dy < 0) {
+      vox.alignedQuad(x0, y1, zb, x1, y1, zb, x1, y1, za, x0, y1, za, 0, 1, 0, UV_COORD, UV_COORD, hex, 1.45, LIT)
+    } else {
+      vox.alignedQuad(x0, y0, za, x1, y0, za, x1, y0, zb, x0, y0, zb, 0, -1, 0, UV_COORD, UV_COORD, hex, 1.45, LIT)
+    }
+  }
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const t = depth(x, y)
@@ -61,19 +76,18 @@ function buildFigure(px: Uint8ClampedArray, w: number, h: number, size: number):
       const y0 = (h - 1 - y) * size
       const y1 = y0 + size
       const z = t * size
-      vox.quad([[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]], UV, hex, 1.7, LIT)
-      vox.quad([[x1, y0, -z], [x0, y0, -z], [x0, y1, -z], [x1, y1, -z]], UV, hex, 1.55, LIT)
-      for (const [dx, dy] of DIRS) {
+      vox.alignedQuad(x0, y0, z, x1, y0, z, x1, y1, z, x0, y1, z, 0, 0, 1, UV_COORD, UV_COORD, hex, 1.7, LIT)
+      vox.alignedQuad(x1, y0, -z, x0, y0, -z, x0, y1, -z, x1, y1, -z, 0, 0, -1, UV_COORD, UV_COORD, hex, 1.55, LIT)
+      for (let d = 0; d < 4; d++) {
+        const dx = DIRS[d][0]
+        const dy = DIRS[d][1]
         const n = depth(x + dx, y + dy)
         if (n >= t) continue
-        const spans = n ? [[n * size, z], [-z, -n * size]] : [[-z, z]]
-        for (const [za, zb] of spans) {
-          const side: [number, number, number][] =
-            dx > 0 ? [[x1, y0, zb], [x1, y0, za], [x1, y1, za], [x1, y1, zb]]
-            : dx < 0 ? [[x0, y0, za], [x0, y0, zb], [x0, y1, zb], [x0, y1, za]]
-            : dy < 0 ? [[x0, y1, zb], [x1, y1, zb], [x1, y1, za], [x0, y1, za]]
-            : [[x0, y0, za], [x1, y0, za], [x1, y0, zb], [x0, y0, zb]]
-          vox.quad(side, UV, hex, 1.45, LIT)
+        if (n) {
+          emitSide(dx, dy, x0, x1, y0, y1, n * size, z, hex)
+          emitSide(dx, dy, x0, x1, y0, y1, -z, -n * size, hex)
+        } else {
+          emitSide(dx, dy, x0, x1, y0, y1, -z, z, hex)
         }
       }
     }

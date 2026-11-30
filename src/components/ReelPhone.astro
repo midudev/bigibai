@@ -92,14 +92,29 @@ const full = new Intl.NumberFormat('es-ES')
       </svg>
     </li>
     <li aria-hidden="true">
-      <img class="reel-audio-cover" src={reel.avatar} width="160" height="160" alt="" />
+      <img
+        class="reel-audio-cover"
+        src={reel.avatar}
+        width="160"
+        height="160"
+        alt=""
+        loading={interactive ? 'lazy' : undefined}
+        decoding="async"
+      />
     </li>
   </ul>
 
   <div class="reel-meta">
     <div class="reel-author">
       <Link class="reel-profile" {...profileLink}>
-        <img src={reel.avatar} width="160" height="160" alt="" />
+        <img
+          src={reel.avatar}
+          width="160"
+          height="160"
+          alt=""
+          loading={interactive ? 'lazy' : undefined}
+          decoding="async"
+        />
         <strong>{reel.username}</strong>
         <svg class="reel-verified" viewBox="0 0 24 24" role="img" aria-label="Cuenta verificada">
           <path

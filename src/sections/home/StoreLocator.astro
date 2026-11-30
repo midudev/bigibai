@@ -41,6 +41,7 @@ const phase = getCampaignPhase(Astro.locals.now)
     height="304"
     alt="Avión de Big Ibai con un regalo preparado para despegar"
     loading="lazy"
+    decoding="async"
   />
   <div id="store-map" class="store-map">
     <Map edition={phase === 'upcoming' ? WINNERS_YEAR : CAMPAIGN.year} />

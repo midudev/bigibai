@@ -85,7 +85,6 @@ const phase = getCampaignPhase(now)
             <span class="door-back"></span>
           </div>
         </div>
-        <figcaption>La chocolatina que esconde la casilla {day} de tu calendario</figcaption>
       </figure>
 
       <article class="prize-info">
@@ -222,13 +221,6 @@ const phase = getCampaignPhase(now)
     background: linear-gradient(90deg, #8a5a1c, #6b4312);
     animation: reveal-back 1.3s step-end 0.25s both;
     box-shadow: inset 0 0 0 3px #0003;
-  }
-  .reveal figcaption {
-    max-width: 30ch;
-    color: var(--text-muted);
-    font-size: 13px;
-    line-height: 1.6;
-    text-align: center;
   }
 
   @keyframes reveal-open {

@@ -1396,6 +1396,12 @@ export function createShmup(ctx: StageCtx, def: StageDef) {
   return {
     update(dt: number) {
       time += dt
+      if (ended) {
+        updateSpace(dt)
+        updateBlasts(dt)
+        updateRing(dt)
+        return
+      }
       px = pos.x - FIELD.x
       pz = pos.z - FIELD.z
       beams.length = 0

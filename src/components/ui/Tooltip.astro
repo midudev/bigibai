@@ -3,12 +3,15 @@ import 'tippy.js/dist/tippy.css'
 ---
 
 <script>
-  import tippy from 'tippy.js'
-  document.addEventListener('astro:page-load', () => {
-    const tips = document.querySelectorAll('[data-tip]')
+  document.addEventListener('astro:page-load', async () => {
+    const tips = document.querySelectorAll<HTMLElement>('[data-tip]')
+    if (!tips.length) return
+
+    const { default: tippy } = await import('tippy.js')
 
     tips.forEach((t) => {
-      if (t.tagName == 'SPAN' || t.tagName == 'DIV') {
+      if ('_tippy' in t) return
+      if (t.tagName === 'SPAN' || t.tagName === 'DIV') {
         t.setAttribute('tabindex', '0')
       }
 

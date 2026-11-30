@@ -77,7 +77,9 @@ const PILOT = [new Color(0xd8f6ff), new Color(0x3ab8ff)]
 const SLOT_COLD = new Color(0x4a1c0c)
 const SLOT_HOT = new Color(0xffd27a)
 
+let cachedShadowTex: CanvasTexture | null = null
 function pixelShadow() {
+  if (cachedShadowTex) return cachedShadowTex
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 16
   const g = canvas.getContext('2d')!
@@ -91,6 +93,7 @@ function pixelShadow() {
   g.putImageData(img, 0, 0)
   const tex = new CanvasTexture(canvas)
   tex.magFilter = NearestFilter
+  cachedShadowTex = tex
   return tex
 }
 
@@ -601,6 +604,8 @@ export function disposeModels(models: Models) {
   if (!list) return
   for (const geo of list) geo.dispose()
   list.length = 0
+  cachedShadowTex?.dispose()
+  cachedShadowTex = null
 }
 
 const SHOTS = 96
@@ -621,9 +626,9 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
   // Bichos y trastos van más deprisa en las últimas casillas
   const hard = 1 + def.level * 0.35
   const meshes: Mesh[] = []
-  const add = <T extends Mesh>(mesh: T) => {
+  const add = <T extends Mesh>(mesh: T, shadow = true) => {
     mesh.frustumCulled = false
-    mesh.layers.enable(1)
+    if (shadow) mesh.layers.enable(1)
     ctx.scene.add(mesh)
     meshes.push(mesh)
     return mesh
@@ -680,8 +685,9 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
     const n = numbers.find((item) => item.life <= 0) ?? numbers.reduce((a, b) => (a.life < b.life ? a : b))
     const tex = numberTex(String(Math.round(amount)), big)
     if (n.sprite.material.map !== tex) {
+      const hadMap = n.sprite.material.map !== null
       n.sprite.material.map = tex
-      n.sprite.material.needsUpdate = true
+      if (!hadMap) n.sprite.material.needsUpdate = true
     }
     n.sprite.position.set(x + (Math.random() - 0.5) * 0.9, y, z + (Math.random() - 0.5) * 0.9)
     n.sprite.visible = true
@@ -712,7 +718,7 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
   }
 
   // Proyectiles del jugador y de los enemigos
-  const shots = add(new InstancedMesh(models.shot, ctx.mat, SHOTS))
+  const shots = add(new InstancedMesh(models.shot, ctx.mat, SHOTS), false)
   const shot = Array.from({ length: SHOTS }, () => ({
     x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, foe: false, grav: 0, blast: 0, hex: 0xffffff, size: 1, power: 1,
   }))
@@ -781,7 +787,7 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
   }
 
   // Ondas expansivas: hay que saltarlas
-  const rings = add(new InstancedMesh(models.segment, ctx.mat, WAVES * SEGMENTS))
+  const rings = add(new InstancedMesh(models.segment, ctx.mat, WAVES * SEGMENTS), false)
   const wave = Array.from({ length: WAVES }, () => ({ x: 0, y: 0, z: 0, r: 0, speed: 0, max: 0, on: false, hex: 0 }))
   for (let i = 0; i < WAVES * SEGMENTS; i++) {
     rings.setMatrixAt(i, hide)
@@ -825,7 +831,7 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
   }
 
   // Avisos en el suelo de dónde va a caer algo
-  const marks = add(new InstancedMesh(models.marker, ctx.mat, MARKERS))
+  const marks = add(new InstancedMesh(models.marker, ctx.mat, MARKERS), false)
   const mark = Array.from({ length: MARKERS }, () => ({ x: 0, z: 0, life: 0, size: 1, boom: false, hex: 0 }))
   for (let i = 0; i < MARKERS; i++) {
     marks.setMatrixAt(i, hide)
@@ -833,12 +839,41 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
   }
   marks.count = 0
   const warn = (x: number, z: number, life: number, size: number, slot = -1) => {
-    const i = slot >= 0 ? slot : mark.findIndex((item) => item.life <= 0)
-    if (i >= 0) Object.assign(mark[i], { x, z, life, size, boom: false })
+    let i = slot
+    if (i < 0) {
+      for (let k = 0; k < MARKERS; k++) {
+        if (mark[k].life <= 0) {
+          i = k
+          break
+        }
+      }
+    }
+    if (i >= 0) {
+      const m = mark[i]
+      m.x = x
+      m.z = z
+      m.life = life
+      m.size = size
+      m.boom = false
+    }
   }
   const zap = (x: number, z: number, size: number, delay: number, hex: number) => {
-    const i = mark.findIndex((item) => item.life <= 0)
-    if (i >= 0) Object.assign(mark[i], { x, z, life: delay, size, boom: true, hex })
+    let i = -1
+    for (let k = 0; k < MARKERS; k++) {
+      if (mark[k].life <= 0) {
+        i = k
+        break
+      }
+    }
+    if (i >= 0) {
+      const m = mark[i]
+      m.x = x
+      m.z = z
+      m.life = delay
+      m.size = size
+      m.boom = true
+      m.hex = hex
+    }
   }
   const updateMarks = (dt: number) => {
     let loud = false
@@ -867,14 +902,18 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
   }
 
   // Barras a ras de suelo que giran alrededor del jefe
-  const bars = def.boss === 'clock' ? add(new InstancedMesh(models.segment, ctx.mat, BEAMS * BEAM_SEGMENTS)) : null
-  const bar = Array.from({ length: BEAMS }, () => ({ a: 0, len: 0, on: false }))
+  const bars = def.boss === 'clock' ? add(new InstancedMesh(models.segment, ctx.mat, BEAMS * BEAM_SEGMENTS), false) : null
+  const bar = Array.from({ length: BEAMS }, () => ({ a: 0, len: 0, on: false, hex: -1 }))
   if (bars) for (let i = 0; i < BEAMS * BEAM_SEGMENTS; i++) bars.setMatrixAt(i, hide)
   let barsColorDirty = false
   let barsWereOn = false
   const beam = (slot: number, a: number, len: number, hex: number) => {
-    Object.assign(bar[slot], { a, len, on: true })
-    if (bars) {
+    const b = bar[slot]
+    b.a = a
+    b.len = len
+    b.on = true
+    if (bars && b.hex !== hex) {
+      b.hex = hex
       color.set(hex)
       for (let k = 0; k < BEAM_SEGMENTS; k++) bars.setColorAt(slot * BEAM_SEGMENTS + k, color)
       barsColorDirty = true
@@ -1774,6 +1813,10 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
   return {
     update(dt: number) {
       time += dt
+      if (ended) {
+        updateNumbers(dt)
+        return
+      }
       cooldown -= dt
       updateBoss(dt)
       if (bossMesh?.visible) ctx.blob(bossMesh.position.x, bossMesh.position.y - hopY, bossMesh.position.z, 1.9 * bossMesh.scale.x)
@@ -1940,7 +1983,6 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
       numTexCache.clear()
       for (const shade of shades) shade.material.dispose()
       shadeGeo?.dispose()
-      shadeTex?.dispose()
       ctx.foeFlash.value = 0
       ctx.liquid(null)
     },

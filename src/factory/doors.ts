@@ -17,7 +17,8 @@ const FIR = 0x1f6b3e
 const FIR_LIGHT = 0x2f8a52
 const BULBS = [0xffd24a, 0xff4a5e, 0x4fe3d0, 0xfff4e0, 0xff8ad0]
 
-const tone = (hex: number, k: number) => new Color(hex).multiplyScalar(k).getHex()
+const tmpColor = new Color()
+const tone = (hex: number, k: number) => tmpColor.set(hex).multiplyScalar(k).getHex()
 
 // Cada caja de bombilla (24 vértices) recibe una fase al azar en el alfa del color para titilar a su ritmo
 export function twinklePhases(geo: BufferGeometry) {
@@ -441,53 +442,60 @@ const noise = (x: number, y: number, s: number) => {
   return n - Math.floor(n)
 }
 
+const badgeMask = new Uint8Array(BADGE * BADGE)
+const WREATH_GREENS = [0x0f4a2c, 0x1d6b3e, 0x2a8a4c, 0x3aa65a]
+
 function paintBadge(img: ImageData, ox: number, oy: number, day: number, state: BadgeState) {
   const S = BADGE
   const W = img.width
+  const data = img.data
   const look = LOOKS[state]
-  const put = (x: number, y: number, c: RGB, a = 255) => {
+  const putHex = (x: number, y: number, hex: number, a = 255) => {
     if (x < 0 || y < 0 || x >= S || y >= S) return
     const i = ((oy + y) * W + ox + x) * 4
-    img.data[i] = c[0]
-    img.data[i + 1] = c[1]
-    img.data[i + 2] = c[2]
-    img.data[i + 3] = a
+    data[i] = (hex >> 16) & 255
+    data[i + 1] = (hex >> 8) & 255
+    data[i + 2] = hex & 255
+    data[i + 3] = a
   }
   const c = S / 2
   const outer = 30.5
   const inner = 20.5
   const rim = 18.5
-  const greens = [0x0f4a2c, 0x1d6b3e, 0x2a8a4c, 0x3aa65a].map(rgb)
-  const frost = rgb(0xeaf2ff)
+  const outerSq = outer * outer
   for (let y = 0; y < S; y++) {
+    const dy = y + 0.5 - c
+    const dySq = dy * dy
     for (let x = 0; x < S; x++) {
       const dx = x + 0.5 - c
-      const dy = y + 0.5 - c
-      const d = Math.hypot(dx, dy)
-      const a = Math.atan2(dy, dx)
-      // Corona: borde de agujas irregular, más luz arriba a la izquierda
-      const jag = outer - (noise(Math.floor((a + Math.PI) * 9), 0, day) < 0.45 ? 1.4 : 0) - ((x + y) % 3 === 0 ? 0.6 : 0)
-      if (d <= jag && d > inner) {
-        const blob = noise(x >> 1, y >> 1, day)
-        const light = (-dx - dy) / (outer * 1.4)
-        let g = Math.min(3, Math.max(0, Math.floor(blob * 2.2 + light * 1.6 + (d > inner + 1 && d < outer - 2 ? 0.8 : 0))))
-        if (d > outer - 1.6) g = Math.max(0, g - 1)
-        const snowy = dy < -4 && noise(x, y, day + 9) < look.frost * (-dy / outer) * 1.8
-        put(x, y, snowy ? frost : greens[g])
-      } else if (d <= inner && d > inner - 0.9) {
-        put(x, y, rgb(0x1a2a14))
-      } else if (d <= inner - 0.9 && d > rim) {
+      const dSq = dx * dx + dySq
+      if (dSq > outerSq) continue
+      const d = Math.sqrt(dSq)
+      if (d > inner) {
+        const a = Math.atan2(dy, dx)
+        // Corona: borde de agujas irregular, más luz arriba a la izquierda
+        const jag = outer - (noise(Math.floor((a + Math.PI) * 9), 0, day) < 0.45 ? 1.4 : 0) - ((x + y) % 3 === 0 ? 0.6 : 0)
+        if (d <= jag) {
+          const blob = noise(x >> 1, y >> 1, day)
+          const light = (-dx - dy) / (outer * 1.4)
+          let g = Math.min(3, Math.max(0, Math.floor(blob * 2.2 + light * 1.6 + (d > inner + 1 && d < outer - 2 ? 0.8 : 0))))
+          if (d > outer - 1.6) g = Math.max(0, g - 1)
+          const snowy = dy < -4 && noise(x, y, day + 9) < look.frost * (-dy / outer) * 1.8
+          putHex(x, y, snowy ? 0xeaf2ff : WREATH_GREENS[g])
+        }
+      } else if (d > inner - 0.9) {
+        putHex(x, y, 0x1a2a14)
+      } else if (d > rim) {
         const k = (-dx - dy) / (inner * 1.4)
-        put(x, y, rgb(k > 0.25 ? GOLD_LIGHT : k > -0.3 ? GOLD : 0xb87a14))
-      } else if (d <= rim) {
+        putHex(x, y, k > 0.25 ? GOLD_LIGHT : k > -0.3 ? GOLD : 0xb87a14)
+      } else {
         const k = (-dx * 0.55 - dy * 0.85) / rim
-        const face = look.face[k > 0.35 ? 0 : k > -0.45 ? 1 : 2]
-        put(x, y, rgb(face))
+        putHex(x, y, look.face[k > 0.35 ? 0 : k > -0.45 ? 1 : 2])
       }
     }
   }
   // Brillo del disco
-  for (const [x, y] of [[c - 12, c - 9], [c - 11, c - 11], [c - 9, c - 12], [c - 13, c - 7], [c - 7, c - 13]]) put(x, y, rgb(0xffffff), 255)
+  for (const [x, y] of [[c - 12, c - 9], [c - 11, c - 11], [c - 9, c - 12], [c - 13, c - 7], [c - 7, c - 13]]) putHex(x, y, 0xffffff, 255)
 
   // Bombillas y bayas en la corona
   const ring = (inner + outer) / 2
@@ -498,20 +506,20 @@ function paintBadge(img: ImageData, ox: number, oy: number, day: number, state: 
     if (y > c + 20 && Math.abs(x - c) < 10) continue
     const on = look.lights
     const hex = on ? BULBS[(k + day) % BULBS.length] : 0x56658a
-    put(x, y, rgb(hex))
-    put(x + 1, y, rgb(hex))
-    put(x, y + 1, rgb(on ? tone(hex, 0.7) : 0x3c4866))
-    put(x + 1, y + 1, rgb(on ? tone(hex, 0.7) : 0x3c4866))
-    if (on) put(x, y, rgb(0xffffff))
+    const darkHex = on ? tone(hex, 0.7) : 0x3c4866
+    putHex(x, y, on ? 0xffffff : hex)
+    putHex(x + 1, y, hex)
+    putHex(x, y + 1, darkHex)
+    putHex(x + 1, y + 1, darkHex)
   }
   for (const a of [2.5, 3.6, 5.7, 0.9]) {
     const x = Math.round(c + Math.cos(a) * (ring - 2.5))
     const y = Math.round(c + Math.sin(a) * (ring - 2.5))
     for (const [ex, ey] of [[0, 0], [2, 1], [0, 2]]) {
-      put(x + ex, y + ey, rgb(0xd8203a))
-      put(x + ex + 1, y + ey, rgb(0x9a1426))
-      put(x + ex, y + ey + 1, rgb(0x9a1426))
-      put(x + ex + 1, y + ey + 1, rgb(0x6a0a18))
+      putHex(x + ex, y + ey, 0xd8203a)
+      putHex(x + ex + 1, y + ey, 0x9a1426)
+      putHex(x + ex, y + ey + 1, 0x9a1426)
+      putHex(x + ex + 1, y + ey + 1, 0x6a0a18)
     }
   }
 
@@ -524,7 +532,8 @@ function paintBadge(img: ImageData, ox: number, oy: number, day: number, state: 
   const total = text.length * gw + (text.length - 1) * gap
   const x0 = Math.round(c - total / 2)
   const y0 = Math.round(c - gh / 2) + (state === 'locked' ? -1 : 0)
-  const mask = new Uint8Array(S * S)
+  const mask = badgeMask
+  mask.fill(0)
   for (let n = 0; n < text.length; n++) {
     const glyph = DIGITS[Number(text[n])]
     const gx = x0 + n * (gw + gap)
@@ -532,34 +541,59 @@ function paintBadge(img: ImageData, ox: number, oy: number, day: number, state: 
       for (let col = 0; col < 6; col++) {
         if (glyph[r][col] !== '#') continue
         for (let sy = 0; sy < scale; sy++) {
-          for (let sx = 0; sx < scale; sx++) mask[(y0 + r * scale + sy) * S + gx + col * scale + sx] = 1
+          const rowOff = (y0 + r * scale + sy) * S + gx + col * scale
+          for (let sx = 0; sx < scale; sx++) mask[rowOff + sx] = 1
         }
       }
     }
   }
-  const at = (x: number, y: number) => x >= 0 && y >= 0 && x < S && y < S && mask[y * S + x] === 1
-  const outline = rgb(look.outline)
-  const shadow = rgb(tone(look.face[2], 0.62))
-  for (let y = 0; y < S; y++) {
-    for (let x = 0; x < S; x++) {
-      if (at(x, y)) continue
-      if (at(x - 2, y - 2) || at(x - 1, y - 2) || at(x - 2, y - 1)) put(x, y, shadow)
+  const outlineHex = look.outline
+  const shadowHex = tone(look.face[2], 0.62)
+  const yMin = Math.max(0, y0 - 2)
+  const yMax = Math.min(S - 1, y0 + gh + 2)
+  const xMin = Math.max(0, x0 - 2)
+  const xMax = Math.min(S - 1, x0 + total + 2)
+  for (let y = yMin; y <= yMax; y++) {
+    const rowOff = y * S
+    for (let x = xMin; x <= xMax; x++) {
+      if (mask[rowOff + x]) continue
+      if (
+        (x >= 2 && y >= 2 && mask[(y - 2) * S + x - 2]) ||
+        (x >= 1 && y >= 2 && mask[(y - 2) * S + x - 1]) ||
+        (x >= 2 && y >= 1 && mask[(y - 1) * S + x - 2])
+      ) {
+        putHex(x, y, shadowHex)
+      }
     }
   }
-  for (let y = 0; y < S; y++) {
-    for (let x = 0; x < S; x++) {
-      if (at(x, y)) continue
+  for (let y = yMin; y <= yMax; y++) {
+    const rowOff = y * S
+    for (let x = xMin; x <= xMax; x++) {
+      if (mask[rowOff + x]) continue
       let near = false
-      for (let dy = -1; dy <= 1 && !near; dy++) for (let dx = -1; dx <= 1 && !near; dx++) near = at(x + dx, y + dy)
-      if (near) put(x, y, outline)
+      const dy0 = y > 0 ? -1 : 0
+      const dy1 = y < S - 1 ? 1 : 0
+      const dx0 = x > 0 ? -1 : 0
+      const dx1 = x < S - 1 ? 1 : 0
+      for (let dy = dy0; dy <= dy1 && !near; dy++) {
+        const nRow = (y + dy) * S
+        for (let dx = dx0; dx <= dx1; dx++) {
+          if (mask[nRow + x + dx]) {
+            near = true
+            break
+          }
+        }
+      }
+      if (near) putHex(x, y, outlineHex)
     }
   }
-  for (let y = 0; y < S; y++) {
-    for (let x = 0; x < S; x++) {
-      if (!at(x, y)) continue
-      const top = !at(x, y - 1) || !at(x, y - 2)
-      const bottom = !at(x, y + 1)
-      put(x, y, rgb(top ? look.ink[0] : bottom ? look.ink[2] : look.ink[1]))
+  for (let y = yMin; y <= yMax; y++) {
+    const rowOff = y * S
+    for (let x = xMin; x <= xMax; x++) {
+      if (!mask[rowOff + x]) continue
+      const top = y < 1 || !mask[(y - 1) * S + x] || y < 2 || !mask[(y - 2) * S + x]
+      const bottom = y >= S - 1 || !mask[(y + 1) * S + x]
+      putHex(x, y, top ? look.ink[0] : bottom ? look.ink[2] : look.ink[1])
     }
   }
 
@@ -567,59 +601,57 @@ function paintBadge(img: ImageData, ox: number, oy: number, day: number, state: 
   if (state === 'locked') {
     const lx = c - 6
     const ly = S - 15
-    const steel = rgb(0xc8d0e0)
-    const steelDark = rgb(0x6f7d9c)
     for (let y = 0; y < 6; y++) {
       for (let x = 0; x < 10; x++) {
         const inside = x >= 2 && x <= 7 && y >= 2
         const edge = (x <= 1 || x >= 8 || y <= 1) && !(y === 0 && (x === 0 || x === 9))
-        if (edge && !inside) put(lx + 1 + x, ly + y, x < 5 ? steel : steelDark)
+        if (edge && !inside) putHex(lx + 1 + x, ly + y, x < 5 ? 0xc8d0e0 : 0x6f7d9c)
       }
     }
     for (let y = 0; y < 9; y++) {
       for (let x = 0; x < 12; x++) {
         const border = x === 0 || x === 11 || y === 0 || y === 8
-        put(lx + x, ly + 6 + y, rgb(border ? 0x6a4208 : y < 3 ? GOLD_LIGHT : y < 6 ? GOLD : 0xc07a14))
+        putHex(lx + x, ly + 6 + y, border ? 0x6a4208 : y < 3 ? GOLD_LIGHT : y < 6 ? GOLD : 0xc07a14)
       }
     }
-    put(lx + 5, ly + 9, rgb(0x2a1a06))
-    put(lx + 6, ly + 9, rgb(0x2a1a06))
-    put(lx + 5, ly + 10, rgb(0x2a1a06))
-    put(lx + 6, ly + 10, rgb(0x2a1a06))
-    put(lx + 5, ly + 11, rgb(0x2a1a06))
-    put(lx + 6, ly + 11, rgb(0x2a1a06))
+    putHex(lx + 5, ly + 9, 0x2a1a06)
+    putHex(lx + 6, ly + 9, 0x2a1a06)
+    putHex(lx + 5, ly + 10, 0x2a1a06)
+    putHex(lx + 6, ly + 10, 0x2a1a06)
+    putHex(lx + 5, ly + 11, 0x2a1a06)
+    putHex(lx + 6, ly + 11, 0x2a1a06)
   } else {
-    const red = rgb(0xd42f3f)
-    const redLight = rgb(0xf0505e)
-    const redDark = rgb(0x7a1420)
     const bx = c
     const by = S - 9
     for (let y = -4; y <= 4; y++) {
       for (let x = 1; x <= 9; x++) {
         if (Math.abs(y) > x * 0.55 + 0.6) continue
         const edge = Math.abs(y) > x * 0.55 - 0.6 || x === 9
-        for (const side of [-1, 1]) put(bx + side * x - (side < 0 ? 1 : 0), by + y, edge ? redDark : y < 0 ? redLight : red)
+        const col = edge ? 0x7a1420 : y < 0 ? 0xf0505e : 0xd42f3f
+        putHex(bx - x - 1, by + y, col)
+        putHex(bx + x, by + y, col)
       }
     }
-    for (let y = -2; y <= 2; y++) for (let x = -2; x <= 1; x++) put(bx + x, by + y, Math.abs(y) === 2 || x === -2 || x === 1 ? redDark : redLight)
+    for (let y = -2; y <= 2; y++) for (let x = -2; x <= 1; x++) putHex(bx + x, by + y, Math.abs(y) === 2 || x === -2 || x === 1 ? 0x7a1420 : 0xf0505e)
     for (let t = 0; t < 7; t++) {
-      for (const side of [-1, 1]) {
-        const x = bx + side * (1 + Math.floor(t * 0.6)) - (side < 0 ? 1 : 0)
-        put(x, by + 3 + t, t === 6 ? redDark : red)
-        put(x + side, by + 3 + t, redDark)
-      }
+      const off = 1 + Math.floor(t * 0.6)
+      const col = t === 6 ? 0x7a1420 : 0xd42f3f
+      putHex(bx - off - 1, by + 3 + t, col)
+      putHex(bx - off - 2, by + 3 + t, 0x7a1420)
+      putHex(bx + off, by + 3 + t, col)
+      putHex(bx + off + 1, by + 3 + t, 0x7a1420)
     }
   }
 
   if (state === 'today') {
     for (const [sx, sy, r] of [[7, 8, 3], [56, 6, 2], [58, 55, 3], [5, 56, 2], [33, 1, 1]]) {
-      put(sx, sy, rgb(0xffffff))
+      putHex(sx, sy, 0xffffff)
       for (let k = 1; k <= r; k++) {
-        const hex = rgb(k === 1 ? 0xfff6c0 : 0xffd24a)
-        put(sx + k, sy, hex)
-        put(sx - k, sy, hex)
-        put(sx, sy + k, hex)
-        put(sx, sy - k, hex)
+        const hex = k === 1 ? 0xfff6c0 : 0xffd24a
+        putHex(sx + k, sy, hex)
+        putHex(sx - k, sy, hex)
+        putHex(sx, sy + k, hex)
+        putHex(sx, sy - k, hex)
       }
     }
   }
@@ -628,13 +660,13 @@ function paintBadge(img: ImageData, ox: number, oy: number, day: number, state: 
     const cy = 10
     for (let y = -7; y <= 7; y++) {
       for (let x = -7; x <= 7; x++) {
-        const d = Math.hypot(x, y)
-        if (d <= 7.2) put(cx + x, cy + y, rgb(d > 6.2 ? 0x0b3a22 : y < -2 ? 0x5fd18f : 0x2fa863))
+        const dSq = x * x + y * y
+        if (dSq <= 51.84) putHex(cx + x, cy + y, dSq > 38.44 ? 0x0b3a22 : y < -2 ? 0x5fd18f : 0x2fa863)
       }
     }
     for (const [x, y] of [[-4, 0], [-3, 1], [-2, 2], [-1, 3], [0, 2], [1, 1], [2, 0], [3, -1], [4, -2], [5, -3]]) {
-      put(cx + x, cy + y, rgb(0xffffff))
-      put(cx + x, cy + y - 1, rgb(0xffffff))
+      putHex(cx + x, cy + y, 0xffffff)
+      putHex(cx + x, cy + y - 1, 0xffffff)
     }
   }
 }

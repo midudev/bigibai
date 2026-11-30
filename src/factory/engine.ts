@@ -46,18 +46,20 @@ import type { Object3D } from 'three'
 import { B, BELT, BLOCKS, D, G, H, LOOT, W, at, beltPoint, buildProps, buildSkin, generate, type DoorSlot } from './world'
 import { buildLeaf, buildPorches, paintBadges, twinklePhases } from './doors'
 import { buildDecor } from './decor'
-import { buildGalletin, buildSanta, buildYeti, galletinAt, type GalletinPose } from './eggs'
-import { mulberry32 } from './voxels'
+import { buildGalletin, buildSanta, buildXokas, buildYeti, galletinAt, type GalletinPose } from './eggs'
+import { Voxels, mulberry32 } from './voxels'
 import { DAMAGE, SPEED_STEP, STRENGTH_STEP, shieldTime, type PlayerStats } from './stats'
-import { FIELD, buildStage, type StageDef, type StageKind, type Weapon } from './stages'
-import { buildModels, createStage, disposeModels, type StageCtx, type StageHud, type StageRuntime, type StageSound } from './actors'
-import { disposeShmupModels } from './shmup'
+import type { StageDef, StageKind, Weapon } from './stages'
+import type { Models, StageCtx, StageHud, StageRuntime, StageSound } from './actors'
 import { createPeersRenderer } from './peers'
 import { figureAnchor, loadFigure } from './figures'
 import type { EmoteId, LocalPose, RemotePeer } from './multiplayer'
 
+// Campo de las fases de naves (mismo valor que en stages.ts para no importarlo al arrancar)
+const FIELD = { x: 48, y: 20, z: 48, hx: 9.5, hz: 15 }
+
 export type DoorState = 'locked' | 'unlocked' | 'today' | 'opened' | 'done'
-export type SecretId = 'plane' | 'vat' | 'ibai' | 'crown' | 'dragon' | 'disco' | 'galletin' | 'yeti'
+export type SecretId = 'plane' | 'vat' | 'ibai' | 'crown' | 'dragon' | 'disco' | 'galletin' | 'yeti' | 'xokas'
 export type SoundName =
   | StageSound
   | 'break'
@@ -376,7 +378,7 @@ function badgeAtlas(states: Record<number, string>) {
 interface Save {
   v: number
   p: number[]
-  inv: [number, number][]
+  inv?: [number, number][]
   sel: number
   coins: number[]
   edits: number[]
@@ -663,9 +665,39 @@ export async function createFactory(opts: FactoryOptions) {
       )
   }
   const props = buildProps()
-  const skin = buildSkin()
+  const skin = preview ? null : buildSkin()
   const matHeld = lit(new MeshBasicMaterial({ vertexColors: true, map: propTex }), undefined, true)
-  const models = buildModels()
+  const handCubeGeo = (() => {
+    const cube = new Voxels(43)
+    cube.box(-0.5, -0.5, -0.5, 1, 1, 1, 0xffffff)
+    return cube.build()
+  })()
+  type StageBundle = {
+    buildStage: typeof import('./stages').buildStage
+    createStage: typeof import('./actors').createStage
+    disposeModels: typeof import('./actors').disposeModels
+    disposeShmupModels: typeof import('./shmup').disposeShmupModels
+    models: Models
+  }
+  let stageBundle: StageBundle | null = null
+  let stageBundlePromise: Promise<StageBundle> | null = null
+  const loadStageBundle = () => {
+    stageBundlePromise ??= Promise.all([
+      import('./stages'),
+      import('./actors'),
+      import('./shmup'),
+    ]).then(([stagesMod, actorsMod, shmupMod]) => {
+      stageBundle = {
+        buildStage: stagesMod.buildStage,
+        createStage: actorsMod.createStage,
+        disposeModels: actorsMod.disposeModels,
+        disposeShmupModels: shmupMod.disposeShmupModels,
+        models: actorsMod.buildModels(),
+      }
+      return stageBundle
+    })
+    return stageBundlePromise
+  }
   const disposables: { dispose: () => void }[] = [
     shadowTarget,
     shadowTarget.depthTexture,
@@ -678,8 +710,9 @@ export async function createFactory(opts: FactoryOptions) {
     matHand,
     matScroll,
     matHeld,
+    handCubeGeo,
     ...Object.values(props),
-    ...Object.values(skin),
+    ...(skin ? Object.values(skin) : []),
   ]
 
   const fixed = <T extends Object3D>(obj: T, parent: Object3D = scene) => {
@@ -891,6 +924,8 @@ export async function createFactory(opts: FactoryOptions) {
     const ex = Math.min(W - 1, box[3] + 1)
     const ey = Math.min(H - 1, box[4] + 1)
     const ez = Math.min(D - 1, box[5] + 1)
+    const fullHub = blocks === hubBlocks && box[0] === 0 && box[1] === 0 && box[2] === 0 && box[3] === W - 1 && box[4] === H - 1 && box[5] === D - 1
+    if (fullHub) hubGlowCells.clear()
     for (let y = Math.max(0, box[1] - 1); y <= ey; y++) {
       const outY = y < box[1] || y > box[4]
       for (let z = Math.max(0, box[2] - 1); z <= ez; z++) {
@@ -898,11 +933,14 @@ export async function createFactory(opts: FactoryOptions) {
         const row = (y << 14) | (z << 7)
         for (let x = Math.max(0, box[0] - 1); x <= ex; x++) {
           const i = row | x
-          if (GLOW[blocks[i]]) shineAround(i, LIGHT_MAX)
-          else if (lightVol[i] > 1 && (outZ || x < box[0] || x > box[3])) queue[queued++] = i
+          if (GLOW[blocks[i]]) {
+            if (fullHub) hubGlowCells.add(i)
+            shineAround(i, LIGHT_MAX)
+          } else if (lightVol[i] > 1 && (outZ || x < box[0] || x > box[3])) queue[queued++] = i
         }
       }
     }
+    if (fullHub) hubGlowsIndexed = true
     for (let head = 0; head < queued; head++) {
       const level = lightVol[queue[head]] - 1
       if (level > 0) shineAround(queue[head], level)
@@ -949,12 +987,15 @@ export async function createFactory(opts: FactoryOptions) {
     spanZ = 1 / Math.abs(dir.z)
     sunVol.fill(0)
   }
+  const sunRayPath = new Int32Array(256)
   const sunAt = (x: number, y: number, z: number) => {
     if (x < 0 || y < 0 || z < 0 || x >= W || y >= H || z >= D) return 1
     const i = x | (z << 7) | (y << 14)
     const hit0 = sunVol[i]
     if (hit0) return hit0 - 1
     let lit = 1
+    let pathLen = 1
+    sunRayPath[0] = i
     let tx = spanX * 0.5
     let ty = spanY * 0.5
     let tz = spanZ * 0.5
@@ -982,8 +1023,10 @@ export async function createFactory(opts: FactoryOptions) {
         lit = cached - 1
         break
       }
+      if (pathLen < 256) sunRayPath[pathLen++] = ni
     }
-    sunVol[i] = lit + 1
+    const val = lit + 1
+    for (let k = 0; k < pathLen; k++) sunVol[sunRayPath[k]] = val
     return lit
   }
 
@@ -2152,7 +2195,7 @@ export async function createFactory(opts: FactoryOptions) {
     p.set(f.x, f.y + (reducedMotion ? 0 : Math.sin(time * 1.4 + i) * 0.1), f.z)
     figureBatch.setMatrixAt(id, m4.compose(p, q, one))
   }
-  void Promise.allSettled(slots.map((slot) => loadFigure(slot.day, lowEnd ? 24 : 32))).then((results) => {
+  void Promise.allSettled(slots.map((slot) => loadFigure(slot.day, preview ? 20 : lowEnd ? 24 : 32))).then((results) => {
     const geos = results.map((r) => (r.status === 'fulfilled' ? r.value : null))
     const ready = geos.filter((geo) => geo !== null)
     if (disposed || !ready.length) {
@@ -2172,16 +2215,28 @@ export async function createFactory(opts: FactoryOptions) {
     figureBatch = batch
   })
 
-  const peers = createPeersRenderer({ skin, matProp, castShadow, reducedMotion: opts.reducedMotion })
-  scene.add(peers.group)
-  // Secretos que se mueven: Galletín recorre la aldea a saltos y un yeti bebé espera dentro del iglú
-  const eggGeos = [buildGalletin(), buildYeti(), buildSanta()]
+  const peers = skin
+    ? createPeersRenderer({ skin, matProp, castShadow, reducedMotion: opts.reducedMotion })
+    : {
+        group: new Group(),
+        syncPeers() {},
+        triggerEmote() {},
+        update() {},
+        dispose() {},
+      }
+  if (skin) scene.add(peers.group)
+  // Secretos que se mueven: Galletín recorre la aldea a saltos, un yeti vive en el iglú y un streamer en el zulo subterráneo
+  const eggGeos = [buildGalletin(), buildYeti(), buildSanta(), buildXokas()]
   const galletin = castShadow(moving(new Group()))
   galletin.add(castShadow(new Mesh(eggGeos[0], matProp)))
   galletin.children[0].position.y = -0.55
   const yeti = castShadow(moving(new Group()))
   yeti.add(castShadow(new Mesh(eggGeos[1], matProp)))
   yeti.position.set(SPOT.yeti[0], SPOT.yeti[1], SPOT.yeti[2])
+  const xokas = castShadow(moving(new Group()))
+  xokas.add(castShadow(new Mesh(eggGeos[3], matProp)))
+  xokas.position.set(SPOT.xokas[0], SPOT.xokas[1], SPOT.xokas[2])
+  xokas.rotation.y = Math.PI
   // Papá Noel junto a la próxima puerta en abrirse, con bocadillo 3D de cuenta atrás
   const santa = castShadow(moving(new Group()))
   const santaBody = castShadow(new Mesh(eggGeos[2], matProp))
@@ -2209,7 +2264,8 @@ export async function createFactory(opts: FactoryOptions) {
   let santaBaseYaw = 0
   let santaTalkTimer = 0
   let santaCooldown = 0
-  let santaLastLabel = ''
+  let santaLastDay = -1
+  let santaLastSec = -1
   const santaBase = new Vector3(0, -100, 0)
   const santaTapPos = new Vector3(0, -100, 0)
 
@@ -2223,9 +2279,10 @@ export async function createFactory(opts: FactoryOptions) {
     return d > 0 ? `${d}d ${clock}` : clock
   }
   const paintSantaBubble = (day: number, ms: number) => {
-    const label = ms > 0 ? `${day}|${formatSantaTime(ms)}` : `${day}|0`
-    if (label === santaLastLabel) return
-    santaLastLabel = label
+    const sec = ms > 0 ? Math.ceil(ms / 1000) : 0
+    if (day === santaLastDay && sec === santaLastSec) return
+    santaLastDay = day
+    santaLastSec = sec
     const w = santaCanvas.width
     const h = santaCanvas.height
     santaCtx.clearRect(0, 0, w, h)
@@ -2304,7 +2361,8 @@ export async function createFactory(opts: FactoryOptions) {
     santaTapPos.set(spot.x, spot.y + 1.0, spot.z)
     santa.position.copy(santaBase)
     santa.rotation.y = santaBaseYaw
-    santaLastLabel = ''
+    santaLastDay = -1
+    santaLastSec = -1
     santaCooldown = 0
     paintSantaBubble(santaDay, Math.max(0, santaUnlockAt - Date.now()))
     santa.visible = !stage
@@ -2319,7 +2377,7 @@ export async function createFactory(opts: FactoryOptions) {
     return y
   }
 
-  const hubObjects: Object3D[] = [doorBatch, porches, decor, bulbs, portals, numbers, propBatch, figures, galletin, yeti, santa, peers.group]
+  const hubObjects: Object3D[] = [doorBatch, porches, decor, bulbs, portals, numbers, propBatch, figures, galletin, yeti, xokas, santa, peers.group]
 
   // Sombras de contacto: un disco pixelado bajo cada personaje, todos en una sola malla
   const BLOBS = 96
@@ -2466,7 +2524,7 @@ export async function createFactory(opts: FactoryOptions) {
   disposables.push(outlineBox, outlineGeo, outlineMat)
 
   // Lo que lleva el jugador en la mano: el bloque elegido, la espada o el lanzabolas
-  const hand = new Mesh(models.cube, matHand)
+  const hand = new Mesh(handCubeGeo, matHand)
   hand.frustumCulled = false
   hand.renderOrder = 50
   camera.add(hand)
@@ -2482,20 +2540,20 @@ export async function createFactory(opts: FactoryOptions) {
   const camDir = new Vector3()
   const avatar = castShadow(moving(new Group()))
   avatar.visible = false
-  const limb = (geo: BufferGeometry, x: number, y: number) => {
-    const mesh = castShadow(new Mesh(geo, matProp))
+  const limb = (geo: BufferGeometry | undefined, x: number, y: number) => {
+    const mesh = castShadow(new Mesh(geo ?? handCubeGeo, matProp))
     mesh.position.set(x, y, 0)
-    avatar.add(mesh)
+    if (skin) avatar.add(mesh)
     return mesh
   }
-  limb(skin.torso, 0, 0)
-  const head = limb(skin.head, 0, 1.3)
-  const armL = limb(skin.arm, -0.39, 1.24)
-  const armR = limb(skin.arm, 0.39, 1.24)
-  const legL = limb(skin.leg, -0.14, 0.6)
-  const legR = limb(skin.leg, 0.14, 0.6)
-  const held = castShadow(new Mesh(models.cube, matHeld))
-  armR.add(held)
+  limb(skin?.torso, 0, 0)
+  const head = limb(skin?.head, 0, 1.3)
+  const armL = limb(skin?.arm, -0.39, 1.24)
+  const armR = limb(skin?.arm, 0.39, 1.24)
+  const legL = limb(skin?.leg, -0.14, 0.6)
+  const legR = limb(skin?.leg, 0.14, 0.6)
+  const held = castShadow(new Mesh(handCubeGeo, matHeld))
+  if (skin) armR.add(held)
   let selfEmote: EmoteId | null = null
   let selfEmoteTimer = 0
 
@@ -2557,14 +2615,70 @@ export async function createFactory(opts: FactoryOptions) {
     pos.y = FIELD.y
   }
 
+  const hits = (x: number, y: number, z: number) => {
+    for (let iy = Math.floor(y); iy <= Math.floor(y + TALL - 0.01); iy++) {
+      for (let iz = Math.floor(z - HALF); iz <= Math.floor(z + HALF); iz++) {
+        for (let ix = Math.floor(x - HALF); ix <= Math.floor(x + HALF); ix++) {
+          if (isSolid(get(ix, iy, iz))) return true
+        }
+      }
+    }
+    return false
+  }
+  const doorNear = (x: number, y: number, z: number) => {
+    for (const slot of slots) {
+      if (y < slot.y - 1.5 || y > slot.y + 2.2) continue
+      const dx = x - slot.cx
+      const dz = z - slot.cz
+      const front = dx * slot.nx + dz * slot.nz
+      if (front >= -1.2 && front <= 2.2 && Math.abs(dx * slot.nz - dz * slot.nx) <= slot.w / 2 + 0.8) {
+        return slot
+      }
+    }
+    return null
+  }
+  const doorOut = (slot: DoorSlot) => {
+    const back = 2.2 + slot.w * 0.45
+    const x = slot.cx + slot.nx * back
+    const z = slot.cz + slot.nz * back
+    let y = slot.y
+    while (hits(x, y, z) && y < H) y++
+    return [x, y, z] as const
+  }
+  const faceDoor = (slot: DoorSlot) => {
+    const [x, y, z] = doorOut(slot)
+    pos.set(x, y, z)
+    vel.set(0, 0, 0)
+    yaw = slot.angle
+    pitch = 0
+  }
+  const respawn = () => {
+    pos.set(world.spawn.x, world.spawn.y, world.spawn.z)
+    while (hits(pos.x, pos.y, pos.z) && pos.y < H) pos.y++
+    vel.set(0, 0, 0)
+  }
+  // Evita arrancar pegado a una puerta abierta (por ejemplo, desde un guardado antiguo)
+  const startDoor = doorNear(pos.x, pos.y, pos.z)
+  if (startDoor) faceDoor(startDoor)
+  if (hits(pos.x, pos.y, pos.z)) respawn()
+
   // Guardado automático: dentro de una fase se conserva el sitio de la fábrica
+  // y cerca de una puerta se aparta al jugador para no reentrar al recargar
   let dirty = false
   let saveClock = 0
   let wiped = false
   const spot = [pos.x, pos.y, pos.z, yaw, pitch]
   const persist = () => {
     if (wiped || preview) return
-    if (!stage) spot.splice(0, 5, pos.x, pos.y, pos.z, yaw, pitch)
+    if (!stage) {
+      const near = doorNear(pos.x, pos.y, pos.z)
+      if (near) {
+        const [x, y, z] = doorOut(near)
+        spot.splice(0, 5, x, y, z, near.angle, 0)
+      } else {
+        spot.splice(0, 5, pos.x, pos.y, pos.z, yaw, pitch)
+      }
+    }
     const flat: number[] = []
     for (const [index, type] of edits) flat.push(index, type)
     const data: Save = {
@@ -2580,23 +2694,6 @@ export async function createFactory(opts: FactoryOptions) {
     } catch {}
     dirty = false
   }
-
-  const hits = (x: number, y: number, z: number) => {
-    for (let iy = Math.floor(y); iy <= Math.floor(y + TALL - 0.01); iy++) {
-      for (let iz = Math.floor(z - HALF); iz <= Math.floor(z + HALF); iz++) {
-        for (let ix = Math.floor(x - HALF); ix <= Math.floor(x + HALF); ix++) {
-          if (isSolid(get(ix, iy, iz))) return true
-        }
-      }
-    }
-    return false
-  }
-  const respawn = () => {
-    pos.set(world.spawn.x, world.spawn.y, world.spawn.z)
-    while (hits(pos.x, pos.y, pos.z) && pos.y < H) pos.y++
-    vel.set(0, 0, 0)
-  }
-  if (hits(pos.x, pos.y, pos.z)) respawn()
 
   const setBlock = (x: number, y: number, z: number, type: number) => {
     const index = at(x, y, z)
@@ -2732,7 +2829,8 @@ export async function createFactory(opts: FactoryOptions) {
   }
   const setHand = () => {
     const weapon = stage?.def.weapon
-    hand.geometry = weapon === 'sword' ? models.sword : weapon === 'snow' ? models.blaster : models.cube
+    const models = stageBundle?.models
+    hand.geometry = weapon === 'sword' && models ? models.sword : weapon === 'snow' && models ? models.blaster : handCubeGeo
     const holding = weapon !== 'ship' && (!!weapon || inventory.has(selected))
     hand.visible = holding && !view
     matHand.color.set(weapon ? 0xffffff : (BLOCKS[selected]?.color ?? 0xffffff))
@@ -2816,10 +2914,14 @@ export async function createFactory(opts: FactoryOptions) {
     },
     lose: loseStage,
   }
-  const enterStage = (day: number) => {
+  let stageLoadGen = 0
+  const enterStage = async (day: number) => {
+    const gen = ++stageLoadGen
+    const bundle = stageBundle ?? (await loadStageBundle())
+    if (disposed || gen !== stageLoadGen) return
     persist()
     stage?.run.dispose()
-    const def = buildStage(day)
+    const def = bundle.buildStage(day)
     def.hearts += stats.health
     if (!stage) {
       hubSunDir.copy(sunDir)
@@ -2864,19 +2966,11 @@ export async function createFactory(opts: FactoryOptions) {
       check: new Vector3(def.spawn.x, def.spawn.y, def.spawn.z),
       over: false,
     }
-    stage.run = createStage(stageCtx, def, models)
+    stage.run = bundle.createStage(stageCtx, def, bundle.models)
     shadowDirty = true
     setHand()
     opts.onStage({ type: 'enter', day, title: def.title, intro: def.intro, weapon: def.weapon, kind: def.kind, boss: !!def.boss || def.kind === 'horde' || def.kind === 'hunt' || def.ships === 4 })
     emitHud({})
-  }
-  const faceDoor = (slot: DoorSlot) => {
-    const back = 2.2 + slot.w * 0.45
-    pos.set(slot.cx + slot.nx * back, slot.y, slot.cz + slot.nz * back)
-    while (hits(pos.x, pos.y, pos.z) && pos.y < H) pos.y++
-    vel.set(0, 0, 0)
-    yaw = slot.angle
-    pitch = 0
   }
   const leaveStage = () => {
     if (!stage) return
@@ -2959,6 +3053,15 @@ export async function createFactory(opts: FactoryOptions) {
   const spots = [
     { pos: plane.position, r: 3, far: 200, tap: () => trigger('plane') },
     { pos: galletin.position, r: 0.9, far: 25, tap: () => trigger('galletin') },
+    {
+      pos: new Vector3(SPOT.xokas[0], SPOT.xokas[1] + 0.95, SPOT.xokas[2]),
+      r: 0.95,
+      far: 12,
+      tap: () => {
+        burst(SPOT.xokas[0] - 0.5, SPOT.xokas[1] + 1.1, SPOT.xokas[2] - 0.5, 0.6, 0.36, 0.9, 14)
+        trigger('xokas')
+      },
+    },
     { pos: santaTapPos, r: 1.1, far: 18, tap: () => talkSanta() },
     {
       pos: new Vector3(SPOT.ibai[0], SPOT.ibai[1] + 2.8, SPOT.ibai[2]),
@@ -3412,6 +3515,7 @@ export async function createFactory(opts: FactoryOptions) {
       warp = 0.5
       warpDay = slot.day
       vel.set(0, 0, 0)
+      void loadStageBundle()
       opts.onStage({ type: 'warp', day: warpDay })
       break
     }
@@ -3434,22 +3538,27 @@ export async function createFactory(opts: FactoryOptions) {
   let shadowDirty = true
   disposables.push(shadowMat)
   // Precompila matFoe y SpriteMaterial al arrancar para evitar tirones en el primer golpe a un jefe
-  const warmFoe = new Mesh(models.cube, matFoe)
-  warmFoe.position.set(0, -999, 0)
-  const warmSpriteMat = new SpriteMaterial({ map: glowTex, transparent: true, depthTest: false, depthWrite: false, fog: false })
-  const warmSprite = new Sprite(warmSpriteMat)
-  warmSprite.position.set(0, -999, 0)
-  scene.add(warmFoe, warmSprite)
-  renderer.compile(scene, camera)
-  scene.remove(warmFoe, warmSprite)
-  warmSpriteMat.dispose()
+  if (!preview) {
+    const warmFoe = new Mesh(handCubeGeo, matFoe)
+    warmFoe.position.set(0, -999, 0)
+    const warmSpriteMat = new SpriteMaterial({ map: glowTex, transparent: true, depthTest: false, depthWrite: false, fog: false })
+    const warmSprite = new Sprite(warmSpriteMat)
+    warmSprite.position.set(0, -999, 0)
+    scene.add(warmFoe, warmSprite)
+    renderer.compile(scene, camera)
+    scene.remove(warmFoe, warmSprite)
+    warmSpriteMat.dispose()
+  } else {
+    renderer.compile(scene, camera)
+  }
 
+  let renderFrame = 0
   const renderShadows = () => {
     light.uShadowOn.value = shadows && !flying() ? 1 : 0
     blobMat.opacity = light.uShadowOn.value ? 0.3 : 0.45
     if (!light.uShadowOn.value) return
-    if (paused && !shadowDirty && frames % 6 !== 0) return
-    if (isMobile && !shadowDirty && frames % 2 !== 0) return
+    if ((paused || (preview && !flyState)) && !shadowDirty && renderFrame % 6 !== 0) return
+    if (isMobile && !shadowDirty && renderFrame % 2 !== 0) return
     shadowDirty = false
     // Centrada por delante de la cámara y ajustada a la rejilla de texels para que no tiemble
     const ry = camera.rotation.y
@@ -3543,11 +3652,16 @@ export async function createFactory(opts: FactoryOptions) {
   let skyClock = 0
 
   const frame = (now: number) => {
+    if (preview && reducedMotion && !flyState && !pending.size && readyEmitted && now - lastPausedRender < 500) {
+      last = now
+      return
+    }
     if (paused && isMobile && !flyState && now - lastPausedRender < 48) {
       last = now
       return
     }
-    if (paused) lastPausedRender = now
+    if (paused || preview) lastPausedRender = now
+    renderFrame++
     const dt = Math.min(0.05, (now - last) / 1000 || 0.016)
     last = now
     time += dt
@@ -3576,7 +3690,7 @@ export async function createFactory(opts: FactoryOptions) {
     for (let n = 0; n < timeScale; n++) {
       if (warp > 0) {
         warp -= dt
-        if (warp <= 0) enterStage(warpDay)
+        if (warp <= 0) void enterStage(warpDay)
       } else if (!paused) {
         if (bot) {
           yaw = bot.yaw
@@ -3896,6 +4010,18 @@ export async function createFactory(opts: FactoryOptions) {
       yeti.position.y = SPOT.yeti[1] + (near && !reducedMotion ? Math.abs(Math.sin(time * 6)) * 0.3 : 0)
       yeti.scale.set(1.1, 1.1 * (1 + Math.sin(time * 2) * 0.03), 1.1)
 
+      // El streamer del zulo subterráneo: streameando frente a los monitores hasta que bajas y se gira a darte la chapa
+      const inZulo = Math.hypot(pos.x - SPOT.xokas[0], pos.z - SPOT.xokas[2]) < 5.2 && pos.y < G - 1.5
+      if (inZulo) triggerOnce('xokas')
+      const xokasTargetYaw = inZulo ? Math.atan2(pos.x - SPOT.xokas[0], pos.z - SPOT.xokas[2]) : Math.PI
+      let xDiff = ((xokasTargetYaw - xokas.rotation.y + Math.PI) % (Math.PI * 2)) - Math.PI
+      if (xDiff < -Math.PI) xDiff += Math.PI * 2
+      xokas.rotation.y += xDiff * Math.min(1, dt * 8)
+      const xHop = !reducedMotion && inZulo ? Math.abs(Math.sin(time * 8.5)) * 0.14 : 0
+      xokas.position.y = SPOT.xokas[1] + xHop
+      xokas.scale.set(1.06, 1.06 * (1 + Math.sin(time * (inZulo ? 10 : 3.5)) * (inZulo ? 0.045 : 0.02)), 1.06)
+      blob(SPOT.xokas[0], SPOT.xokas[1], SPOT.xokas[2], 0.5)
+
       // Papá Noel junto a la próxima puerta en abrirse: saluda y cuenta cuánto falta
       santa.visible = santaDay > 0
       if (santaDay > 0) {
@@ -3990,6 +4116,12 @@ export async function createFactory(opts: FactoryOptions) {
     hand.visible = false
     avatar.visible = false
   }
+  if (!preview) {
+    // Precarga en segundo plano las fases y jefes tras arrancar el mundo
+    const ric = (window as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void }).requestIdleCallback
+    if (typeof ric === 'function') ric(() => { if (!disposed) void loadStageBundle() }, { timeout: 3000 })
+    else window.setTimeout(() => { if (!disposed) void loadStageBundle() }, 1500)
+  }
   opts.onView?.(view)
   emitInventory()
   opts.onCoins(coinCount(), world.coins.length, false)
@@ -4057,7 +4189,7 @@ export async function createFactory(opts: FactoryOptions) {
       })
     },
     retryStage() {
-      if (stage) enterStage(stage.def.day)
+      if (stage) void enterStage(stage.def.day)
     },
     // Solo para pruebas: piloto automático, velocidad del tiempo y lectura del estado
     debug: {
@@ -4102,6 +4234,7 @@ export async function createFactory(opts: FactoryOptions) {
       if (!byDay.has(day) || warp > 0) return
       warp = 0.5
       warpDay = day
+      void loadStageBundle()
       opts.onStage({ type: 'warp', day })
     },
     setPaused(value: boolean) {
@@ -4154,8 +4287,14 @@ export async function createFactory(opts: FactoryOptions) {
     },
     wipe() {
       wiped = true
+      const coins = coinTaken.flatMap((taken, i) => (taken ? [i] : []))
       try {
-        localStorage.removeItem(SAVE_KEY)
+        if (coins.length) {
+          const data: Save = { v: SAVE_VERSION, p: [], sel: 0, coins, edits: [] }
+          localStorage.setItem(SAVE_KEY, JSON.stringify(data))
+        } else {
+          localStorage.removeItem(SAVE_KEY)
+        }
       } catch {}
     },
     dispose() {
@@ -4181,8 +4320,10 @@ export async function createFactory(opts: FactoryOptions) {
       for (const chunk of hubChunks) chunk?.geometry.dispose()
       for (const chunk of stageChunks) chunk?.geometry.dispose()
       liquid?.geometry.dispose()
-      disposeModels(models)
-      disposeShmupModels()
+      if (stageBundle) {
+        stageBundle.disposeModels(stageBundle.models)
+        stageBundle.disposeShmupModels()
+      }
       peers.dispose()
       for (const item of disposables) item.dispose()
       doorBatch.dispose()

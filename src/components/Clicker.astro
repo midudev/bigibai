@@ -14,6 +14,8 @@ import Button from '@/components/Button.astro'
       id="choco-start-glove"
       src="/pixel-glove.png"
       alt="Guante"
+      loading="lazy"
+      decoding="async"
     />
     <Button size="sm" class="start-btn">
       INICIAR JUEGO
@@ -48,7 +50,7 @@ import Button from '@/components/Button.astro'
   </div>
 
   <div class="battle-arena">
-    <img id="choco-hero" class="sprite" src="/pixel-glove.png" alt="Guante de Boxeo" />
+    <img id="choco-hero" class="sprite" src="/pixel-glove.png" alt="Guante de Boxeo" loading="lazy" decoding="async" />
     <img
       id="choco-enemy"
       class="sprite"

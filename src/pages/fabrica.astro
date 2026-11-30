@@ -1080,10 +1080,13 @@ const hubWsUrl =
   }
   .boss-bar i {
     display: block;
+    width: 100%;
     height: 100%;
     background: #e63946;
     box-shadow: inset 0 3px 0 #ffffff55;
-    transition: width 0.2s ease;
+    transform-origin: left center;
+    transition: transform 0.2s ease;
+    will-change: transform;
   }
   .stage-card {
     position: absolute;
@@ -1884,6 +1887,7 @@ const hubWsUrl =
     disco: 'Modo fiesta',
     galletin: 'Galletín se ha escapado de la casa de jengibre',
     yeti: 'Un yeti bebé vive dentro del iglú',
+    xokas: 'El zulo subterráneo: «¡Esto no es un juego, es un estilo de vida!»',
   }
 
   const readJson = <T,>(key: string, fallback: T): T => {
@@ -2292,6 +2296,10 @@ const hubWsUrl =
   let maxHearts = 0
   let lastHearts = 0
   let lastShield: boolean | null | undefined
+  let lastGoalText = ''
+  let lastBossVisible = false
+  let lastBossName = ''
+  let lastBossRatio = -1
   const paintHud = (hud: StageHud) => {
     maxHearts = Math.max(maxHearts, hud.hearts)
     heartsBox.classList.toggle('is-low', hud.hearts === 1 && maxHearts > 1)
@@ -2316,11 +2324,26 @@ const hubWsUrl =
     if (hud.time !== null) goal.push(`Tiempo ${hud.time}`)
     if (hud.kills) goal.push(`Naves ${hud.kills[0]}/${hud.kills[1]}`)
     if (hud.bombs !== null) goal.push(`Bombas ${hud.bombs}`)
-    goalEl.textContent = goal.join(' · ')
-    bossBox.hidden = !hud.boss
+    const goalText = goal.join(' · ')
+    if (goalText !== lastGoalText) {
+      goalEl.textContent = goalText
+      lastGoalText = goalText
+    }
+    const showBoss = Boolean(hud.boss)
+    if (showBoss !== lastBossVisible) {
+      bossBox.hidden = !showBoss
+      lastBossVisible = showBoss
+    }
     if (hud.boss) {
-      bossNameEl.textContent = hud.boss.name
-      bossFillEl.style.width = `${(hud.boss.hp / hud.boss.max) * 100}%`
+      if (hud.boss.name !== lastBossName) {
+        bossNameEl.textContent = hud.boss.name
+        lastBossName = hud.boss.name
+      }
+      const ratio = Math.max(0, Math.min(1, hud.boss.hp / hud.boss.max))
+      if (ratio !== lastBossRatio) {
+        bossFillEl.style.transform = `scaleX(${ratio})`
+        lastBossRatio = ratio
+      }
     }
   }
   const showResult = (visible: boolean) => {
@@ -2336,10 +2359,12 @@ const hubWsUrl =
   let irisLevel = 0
   let drawnIrisLevel = -1
   let irisJob = 0
+  let rootWidth = root.clientWidth || 1
+  let rootHeight = root.clientHeight || 1
   const drawIris = () => {
-    const cell = Math.max(12, Math.round(Math.max(root.clientWidth, root.clientHeight) / 48))
-    const cols = Math.ceil(root.clientWidth / cell)
-    const rows = Math.ceil(root.clientHeight / cell)
+    const cell = Math.max(12, Math.round(Math.max(rootWidth, rootHeight) / 48))
+    const cols = Math.ceil(rootWidth / cell)
+    const rows = Math.ceil(rootHeight / cell)
     const resized = iris.width !== cols || iris.height !== rows
     if (!resized && irisLevel === drawnIrisLevel) return
     drawnIrisLevel = irisLevel
@@ -2428,9 +2453,9 @@ const hubWsUrl =
   let fxVisible: Uint8Array | null = null
   const FX_RAY_COLOR = (80 << 24) | (50 << 16) | (177 << 8) | 248
   const drawFx = () => {
-    const cell = Math.max(4, Math.round(Math.max(root.clientWidth, root.clientHeight) / 200))
-    const cols = Math.ceil(root.clientWidth / cell)
-    const rows = Math.ceil(root.clientHeight / cell)
+    const cell = Math.max(4, Math.round(Math.max(rootWidth, rootHeight) / 200))
+    const cols = Math.ceil(rootWidth / cell)
+    const rows = Math.ceil(rootHeight / cell)
     if (fx.width !== cols || fx.height !== rows || !fxImg) {
       fx.width = cols
       fx.height = rows
@@ -2513,6 +2538,7 @@ const hubWsUrl =
     let shots = 0
     clearInterval(confettiTimer)
     confettiTimer = window.setInterval(() => {
+      if (document.hidden) return
       burst(45, 0, 0.8, 60, 70, 0.11)
       burst(45, 1, 0.8, 120, 70, 0.11)
       if (++shots >= 13) clearInterval(confettiTimer)
@@ -2548,8 +2574,7 @@ const hubWsUrl =
     else if (event.type === 'say') say(event.text)
     else if (event.type === 'hurt') {
       hurt.classList.remove('is-on')
-      void hurt.offsetWidth
-      hurt.classList.add('is-on')
+      requestAnimationFrame(() => hurt.classList.add('is-on'))
     } else if (event.type === 'lose') {
       audio.play('lose')
       showResult(true)
@@ -2639,7 +2664,7 @@ const hubWsUrl =
       })
     } else if ('reset' in data) {
       const sure = confirm(
-        '¿Reiniciar el mundo? Se pierden tus bloques, monedas y posición. Las fases superadas y tus niveles se conservan.'
+        '¿Reiniciar el mundo? Se pierden tus bloques y posición. Las monedas, fases superadas y tus niveles se conservan.'
       )
       if (!sure) return
       factory?.wipe()
@@ -2885,10 +2910,14 @@ const hubWsUrl =
   let rootRect = root.getBoundingClientRect()
   const syncRootRect = () => {
     rootRect = root.getBoundingClientRect()
+    rootWidth = rootRect.width || 1
+    rootHeight = rootRect.height || 1
   }
   window.addEventListener('resize', syncRootRect, { passive: true })
   window.addEventListener('scroll', syncRootRect, { passive: true })
   let stickActive = false
+  let stickOriginX = NaN
+  let stickOriginY = NaN
 
   const boot = async () => {
     try {
@@ -2920,12 +2949,22 @@ const hubWsUrl =
           root.classList.toggle('is-selfie', view === 2)
         },
         onStick: (x, y, dx, dy, active) => {
-          if (active && !stickActive) rootRect = root.getBoundingClientRect()
+          if (active && !stickActive) {
+            syncRootRect()
+            stickOriginX = NaN
+            stickOriginY = NaN
+          }
           stickActive = active
           stick.classList.toggle('is-active', active)
           stick.classList.toggle('is-sprint', active && -dy > 30 && Math.abs(dx) < 18)
           if (!active) return
-          stick.style.translate = `${x - rootRect.left}px ${y - rootRect.top}px`
+          const ox = x - rootRect.left
+          const oy = y - rootRect.top
+          if (ox !== stickOriginX || oy !== stickOriginY) {
+            stickOriginX = ox
+            stickOriginY = oy
+            stick.style.translate = `${ox}px ${oy}px`
+          }
           stickKnob.style.translate = `${dx}px ${dy}px`
         },
       })

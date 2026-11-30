@@ -983,6 +983,37 @@ export function generate() {
     if (walkable && get(x, G, z) === B.AIR && get(x, G + 3, z) === B.AIR) set(x, G, z, B.GIFT)
   }
 
+  // Habitación secreta subterránea bajo la esquina suroeste de la plaza: el zulo del streamer
+  fill(49, 1, 75, 57, 6, 83, B.STEEL_DARK)
+  fill(50, 2, 76, 56, 5, 82, B.AIR)
+  fill(50, 1, 76, 56, 1, 82, B.DARK_STONE)
+  // Alfombra gaming morada en el centro y cama elástica bajo el hueco para poder salir fácil
+  fill(51, 1, 77, 55, 1, 81, B.PURPLE)
+  set(53, 1, 79, B.BOUNCE)
+  // Tragaluz discreto en el suelo de la plaza (se ve un reflejo tenue y se puede picar para bajar)
+  set(53, 6, 79, B.GLASS)
+  set(53, 7, 79, B.GLASS)
+  // Escritorio de streaming contra la pared norte con doble monitor brillante
+  fill(51, 2, 76, 55, 2, 76, B.COAL)
+  set(52, 3, 76, B.TEAL)
+  set(54, 3, 76, B.TEAL)
+  set(53, 3, 76, B.GLASS)
+  // Tiras LED y lámparas RGB en las esquinas
+  for (const x of [50, 56]) {
+    set(x, 4, 76, B.TEAL)
+    set(x, 4, 82, B.GLOW)
+    set(x, 3, 79, B.PURPLE)
+  }
+  // Mini nevera y torre de tápers en una esquina
+  fill(50, 2, 81, 50, 3, 82, B.STEEL_LIGHT)
+  set(50, 3, 81, B.GLASS)
+  set(56, 2, 81, B.WOOD)
+  set(56, 2, 82, B.CREAM)
+  set(56, 3, 82, B.CREAM)
+  coin(51, 2, 79)
+  coin(55, 2, 79)
+  coin(53, 2, 81)
+
   const spawn = { x: 64.5, y: G, z: 117.5, yaw: 0 }
   fill(64, G, 117, 64, G + 1, 117, B.AIR)
   // Sitios que el motor necesita conocer: secretos y el centro que rodea el avión
@@ -992,6 +1023,7 @@ export function generate() {
     dragon: [C + 0.5, 9.4, C + 0.5] as Vec3,
     crown: [64.5, 22, 23.5] as Vec3,
     yeti: [110.6, G, 47.5] as Vec3,
+    xokas: [53.5, 2, 77.5] as Vec3,
   }
 
   // Reliquias escondidas: cada una da un punto de nivel

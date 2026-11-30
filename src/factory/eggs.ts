@@ -118,6 +118,76 @@ export function buildSanta() {
   return v.build()
 }
 
+// El streamer del zulo subterráneo: gafas, barba poblada, cascos gaming y sudadera negra
+export function buildXokas() {
+  const v = new Voxels(404)
+  const hoodie = 0x1d202b
+  const hoodieShade = 0x141620
+  const pants = 0x262c3d
+  const shoe = 0xe8ecf5
+  const skin = 0xefc097
+  const hair = 0x2a1d17
+  const beard = 0x241813
+  const frame = 0x12141c
+  const lens = 0x8be9fd
+  const rgb = 0x9b5de5
+
+  // Zapatillas y piernas
+  for (const x of [-0.22, 0.04]) {
+    v.box(x, 0, -0.11, 0.18, 0.12, 0.28, shoe)
+    v.box(x, 0.12, -0.1, 0.18, 0.42, 0.2, pants)
+  }
+  // Sudadera negra con bolsillo delantero y cordones
+  v.box(-0.28, 0.54, -0.16, 0.56, 0.62, 0.32, hoodie)
+  v.box(-0.2, 0.58, 0.16, 0.4, 0.18, 0.03, hoodieShade)
+  for (const x of [-0.08, 0.05]) v.box(x, 0.94, 0.16, 0.03, 0.18, 0.02, 0xd8deeb, flat)
+  // Capucha caída por detrás
+  v.box(-0.22, 1.02, -0.22, 0.44, 0.16, 0.08, hoodieShade)
+  // Brazos gesticulando (uno un poco más levantado explicando algo con intensidad)
+  v.box(-0.46, 0.68, -0.1, 0.18, 0.44, 0.2, hoodie)
+  v.box(-0.44, 0.58, -0.06, 0.14, 0.12, 0.14, skin, flat)
+  v.box(0.28, 0.76, -0.06, 0.18, 0.4, 0.22, hoodie)
+  v.box(0.3, 0.74, 0.14, 0.14, 0.14, 0.14, skin, flat)
+
+  // Cabeza: frente despejada con entradas marcadas y pelo corto oscuro en los lados y detrás
+  v.box(-0.22, 1.16, -0.2, 0.44, 0.48, 0.4, skin, flat)
+  // Pelo atrás y laterales altos (frente despejada)
+  v.box(-0.23, 1.32, -0.22, 0.46, 0.32, 0.1, hair)
+  v.box(-0.14, 1.62, -0.2, 0.28, 0.05, 0.24, hair)
+  for (const x of [-0.24, 0.19]) v.box(x, 1.34, -0.18, 0.05, 0.22, 0.26, hair)
+  // Barba oscura espesa y bigote
+  v.box(-0.23, 1.13, -0.02, 0.46, 0.19, 0.24, beard)
+  for (const x of [-0.235, 0.195]) v.box(x, 1.24, -0.1, 0.04, 0.18, 0.24, beard)
+  v.box(-0.14, 1.28, 0.2, 0.28, 0.045, 0.035, beard)
+  // Boca abierta hablando
+  v.box(-0.07, 1.21, 0.215, 0.14, 0.05, 0.02, 0xf8f9fc, glow)
+  // Nariz y cejas marcadas
+  v.box(-0.03, 1.33, 0.2, 0.06, 0.07, 0.04, 0xe2ae84, flat)
+  for (const x of [-0.16, 0.04]) v.box(x, 1.46, 0.2, 0.12, 0.035, 0.025, hair)
+
+  // Gafas rectangulares negras con reflejo cian de los monitores
+  v.box(-0.2, 1.37, 0.21, 0.17, 0.1, 0.03, frame, flat)
+  v.box(0.03, 1.37, 0.21, 0.17, 0.1, 0.03, frame, flat)
+  v.box(-0.03, 1.41, 0.21, 0.06, 0.03, 0.03, frame, flat)
+  v.box(-0.17, 1.39, 0.235, 0.11, 0.06, 0.012, lens, glow)
+  v.box(0.06, 1.39, 0.235, 0.11, 0.06, 0.012, lens, glow)
+  // Patillas de las gafas
+  for (const x of [-0.23, 0.2]) v.box(x, 1.41, -0.06, 0.03, 0.03, 0.27, frame, flat)
+
+  // Cascos gaming negros con luz RGB morada y micrófono de brazo
+  v.box(-0.26, 1.64, -0.05, 0.52, 0.06, 0.1, frame)
+  for (const x of [-0.29, 0.22]) {
+    v.box(x, 1.32, -0.09, 0.07, 0.26, 0.18, frame)
+    v.box(x + (x < 0 ? -0.01 : 0.06), 1.37, -0.05, 0.02, 0.16, 0.1, rgb, glow)
+  }
+  // Brazo del micrófono hacia la boca
+  v.box(-0.26, 1.24, 0.06, 0.03, 0.03, 0.18, frame, flat)
+  v.box(-0.23, 1.24, 0.22, 0.14, 0.03, 0.03, frame, flat)
+  v.box(-0.11, 1.22, 0.23, 0.05, 0.06, 0.05, 0x2c3040, flat)
+
+  return v.build()
+}
+
 // Recorrido de Galletín: sale de la casa de jengibre, da la vuelta por la aldea y vuelve a meterse
 const ROUTE: [number, number][] = [[42.5, 97.2], [60.5, 97.5], [61.5, 86.5], [50.5, 86.5], [50.5, 97.4], [42.5, 97.2]]
 const SPEED = 2.4

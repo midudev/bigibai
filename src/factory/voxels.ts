@@ -59,6 +59,29 @@ export class Voxels {
     this.idx.push(base, base + 1, base + 2, base, base + 2, base + 3)
   }
 
+  // Cara alineada con los ejes sin asignar arrays temporales ni calcular producto vectorial
+  alignedQuad(
+    x0: number, y0: number, z0: number,
+    x1: number, y1: number, z1: number,
+    x2: number, y2: number, z2: number,
+    x3: number, y3: number, z3: number,
+    nx: number, ny: number, nz: number,
+    u: number, v: number,
+    hex: number, shade = 1, emissive = 0
+  ) {
+    this.color.set(hex)
+    const r = this.color.r * shade
+    const g = this.color.g * shade
+    const b = this.color.b * shade
+    this.pushQuad(
+      x0, y0, z0, u, v,
+      x1, y1, z1, u, v,
+      x2, y2, z2, u, v,
+      x3, y3, z3, u, v,
+      nx, ny, nz, r, g, b, emissive
+    )
+  }
+
   quad(verts: Vec3[], uvs: [number, number][], hex: number, shade = 1, emissive = 0) {
     this.color.set(hex)
     const r = this.color.r * shade

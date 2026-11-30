@@ -365,12 +365,15 @@ export function createRunner(ctx: StageCtx, def: StageDef) {
     const zap = watch.t >= WARN && watch.t < WARN + ZAP
     const beat = 0.6 + 0.4 * Math.sin(watch.t * (8 + watch.t * 10))
     strips.count = watch.t < WARN + ZAP ? watch.lanes.length : 0
-    watch.lanes.forEach((i, n) => {
-      strips.setMatrixAt(n, m4.compose(p.set(laneX(i), floor + 0.02, pos.z - 6), q.identity(), s.set(width - 0.3, 1, 30)))
-      strips.setColorAt(n, zap ? color.set(0xffffff) : color.setRGB(beat, 0.23 * beat, 0.29 * beat))
-    })
-    strips.instanceMatrix.needsUpdate = true
-    strips.instanceColor!.needsUpdate = true
+    if (strips.count > 0) {
+      for (let n = 0; n < watch.lanes.length; n++) {
+        const i = watch.lanes[n]
+        strips.setMatrixAt(n, m4.compose(p.set(laneX(i), floor + 0.02, pos.z - 6), q.identity(), s.set(width - 0.3, 1, 30)))
+        strips.setColorAt(n, zap ? color.set(0xffffff) : color.setRGB(beat, 0.23 * beat, 0.29 * beat))
+      }
+      strips.instanceMatrix.needsUpdate = true
+      strips.instanceColor!.needsUpdate = true
+    }
     if (watch.t >= WARN + ZAP + OUT) watch.t = -1
   }
 
@@ -401,6 +404,11 @@ export function createRunner(ctx: StageCtx, def: StageDef) {
     },
     update(dt: number) {
       time += dt
+      if (ended) {
+        ibai.position.y = floor + Math.abs(Math.sin(time * 4)) * 0.2
+        ctx.blob(ibai.position.x, floor, ibai.position.z, 1.4)
+        return
+      }
       cooldown -= dt
       talk -= dt
       if (!started && time >= START) {

@@ -21,7 +21,7 @@ const chocolateLayers = Array.from({ length: 9 }, (_, index) => index)
           <span class="box-back"></span>
           <span class="box-wall box-wall--left"></span>
           <span class="box-wall box-wall--right">
-            <img src="/2026/logo.svg" alt="" width="120" height="40" />
+            <img src="/2026/logo.svg" alt="" width="120" height="40" decoding="async" />
             <span>La fábrica de regalos</span>
           </span>
           <span class="box-wall box-wall--top"></span>
@@ -33,7 +33,8 @@ const chocolateLayers = Array.from({ length: 9 }, (_, index) => index)
                   'chocolate-well',
                   { 'is-locked': !experienceEnabled || !isDayUnlocked(day, now, unlockAllDoors) },
                 ]}
-                style={`--delay: ${(day % 4) * 35 + Math.floor((day - 1) / 4) * 25}ms; --chocolate-shape: url('/2026/chocolates/${day}.webp')`}
+                style={`--delay: ${(day % 4) * 35 + Math.floor((day - 1) / 4) * 25}ms`}
+                data-shape={`/2026/chocolates/${day}.webp`}
               >
                 <span class="well-day">{day}</span>
                 <span class="chocolate-piece">
@@ -44,7 +45,7 @@ const chocolateLayers = Array.from({ length: 9 }, (_, index) => index)
                     ></span>
                   ))}
                   <img
-                    src={`/2026/chocolates/${day}.webp`}
+                    data-src={`/2026/chocolates/${day}.webp`}
                     alt=""
                     width="120"
                     height="190"
@@ -63,7 +64,7 @@ const chocolateLayers = Array.from({ length: 9 }, (_, index) => index)
             <span class="lid-edge lid-edge--top"></span>
             <span class="lid-edge lid-edge--bottom"></span>
             <span class="lid-inside">
-              <img src="/2026/logo-fabrica.svg" alt="" width="200" height="130" />
+              <img src="/2026/logo-fabrica.svg" alt="" width="200" height="130" loading="lazy" decoding="async" />
               <span>La ilusión está dentro.</span>
               <span class="lid-star">✦</span>
             </span>
@@ -120,10 +121,26 @@ const chocolateLayers = Array.from({ length: 9 }, (_, index) => index)
       let hovered = false
       let pinned = false
       let dismissed = false
+      let trayHydrated = false
       let frame = 0
+
+      // Las 24 chocolatinas y sus capas 3D solo se cargan y pintan cuando el usuario interactúa con la caja
+      const hydrateTray = () => {
+        if (trayHydrated) return
+        trayHydrated = true
+        this.dataset.trayReady = 'true'
+        for (const well of this.querySelectorAll<HTMLElement>('.chocolate-well[data-shape]')) {
+          well.style.setProperty('--chocolate-shape', `url('${well.dataset.shape}')`)
+        }
+        for (const img of this.querySelectorAll<HTMLImageElement>('.chocolate-piece img[data-src]')) {
+          img.src = img.dataset.src!
+          delete img.dataset.src
+        }
+      }
 
       const update = () => {
         const open = pinned || (hovered && !dismissed)
+        if (open) hydrateTray()
         this.dataset.open = String(open)
         button.setAttribute('aria-expanded', String(open))
         button.setAttribute(
@@ -366,6 +383,12 @@ const chocolateLayers = Array.from({ length: 9 }, (_, index) => index)
     box-shadow:
       inset 0 0 0 5px #07132b,
       inset 0 0 20px #51310b;
+  }
+  .chocolate-box:not([data-tray-ready='true']) .box-tray {
+    visibility: hidden;
+  }
+  .chocolate-box:not([data-tray-ready='true']) .chocolate-slice {
+    display: none;
   }
   .chocolate-well {
     position: relative;
