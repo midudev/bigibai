@@ -2051,7 +2051,7 @@ const hubWsUrl =
         ? `¡Jo, jo, jo! Faltan ${formatRemainingEs(remainingMs)} para abrir la puerta ${day}.`
         : `¡Jo, jo, jo! La puerta ${day} está a punto de abrirse.`
     say(`Papá Noel: «${speech}»`, 'gift')
-    if (!muted && 'speechSynthesis' in window) {
+    if (!audio.muted && 'speechSynthesis' in window) {
       try {
         window.speechSynthesis.cancel()
         const utter = new SpeechSynthesisUtterance(speech)
