@@ -8,7 +8,8 @@
   "workers_dev": false,
   "preview_urls": false,
   "observability": {
-    "enabled": true
+    "enabled": true,
+    "logs": { "invocation_logs": false }
   },
   "routes": [
     { "pattern": "www.bigibai.com/factory-hub/*", "zone_name": "bigibai.com" },
