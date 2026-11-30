@@ -2,7 +2,7 @@
 import '@/global.css'
 import { CAMPAIGN, NOTICES } from '@/data/campaign'
 import { cells } from '@/data/days-data'
-import { getCampaignDay, isExperienceEnabled } from '@/utils/campaign'
+import { getCampaignDay, getDayUnlockDate, isExperienceEnabled } from '@/utils/campaign'
 import { isAdmin } from '@/utils/admin'
 import { supabaseAdmin } from '@/supabase-admin'
 
@@ -32,6 +32,11 @@ const days = Array.from({ length: CAMPAIGN.totalDays }, (_, i) => {
     video: (unlocked && canSeePrizes && cells[i].gameData?.videoUrl) || null,
   }
 })
+
+const nextUnlockAt =
+  experienceEnabled && !unlockAllDoors && currentDay < CAMPAIGN.totalDays
+    ? getDayUnlockDate(currentDay + 1).toISOString()
+    : null
 
 const status = !experienceEnabled
   ? 'La experiencia ha finalizado.'
@@ -86,6 +91,8 @@ const hubWsUrl =
       class="factory is-paused"
       data-days={JSON.stringify(days)}
       data-ws-url={hubWsUrl}
+      data-next-unlock={nextUnlockAt}
+      data-server-now={now.toISOString()}
     >
       <canvas
         class="factory-canvas"
@@ -191,7 +198,7 @@ const hubWsUrl =
 
       <section class="start" aria-labelledby="start-title">
         <h2 id="start-title" data-start-title>La fábrica de regalos</h2>
-        <p>{status}</p>
+        <p data-status>{status}</p>
         {unlockAllDoors && (
           <p class="unlock-banner">
             Todas las puertas desbloqueadas · <a href="/fabrica?abrir=off">Desactivar</a>
@@ -2020,6 +2027,51 @@ const hubWsUrl =
     toastTimer = window.setTimeout(() => toast.classList.remove('is-visible'), 3000)
     if (sound) audio.play(sound)
   }
+
+  // A las 00:00 (hora del servidor) se abre la puerta del día sin recargar
+  const DAY_MS = 86_400_000
+  const clockOffset = (Date.parse(root.dataset.serverNow ?? '') || Date.now()) - Date.now()
+  const statusText = $('[data-status]')
+  let nextUnlock = Date.parse(root.dataset.nextUnlock ?? '')
+  let today = days.reduce((last, { day, state }) => (state === 'locked' ? last : Math.max(last, day)), 0)
+  const countdown = (ms: number) => {
+    const s = Math.ceil(ms / 1000)
+    return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map((n) => String(n).padStart(2, '0')).join(':')
+  }
+  // El premio solo viaja con las puertas ya abiertas: se pide la página de nuevo para traerlo
+  const refreshPrizes = async () => {
+    try {
+      const response = await fetch(location.pathname, { credentials: 'same-origin' })
+      if (!response.ok) return
+      const html = new DOMParser().parseFromString(await response.text(), 'text/html')
+      const fresh: Day[] = JSON.parse(html.getElementById('factory')?.dataset.days ?? '[]')
+      for (const { day, prize, video } of fresh) {
+        const item = byDay.get(day)
+        if (item && prize) Object.assign(item, { prize, video })
+      }
+    } catch {}
+  }
+  const unlockTick = () => {
+    if (!Number.isFinite(nextUnlock)) return clearInterval(unlockTimer)
+    const left = nextUnlock - (Date.now() + clockOffset)
+    if (left > 0) {
+      if (today === 0 && left < DAY_MS) statusText.textContent = `La primera puerta se abre en ${countdown(left)}`
+      return
+    }
+    const previous = byDay.get(today)
+    if (previous) previous.state = 'unlocked'
+    today++
+    byDay.get(today)!.state = 'today'
+    if (previous) factory?.setState(previous.day, stateOf(previous.day))
+    factory?.setState(today, stateOf(today))
+    paintDoors()
+    statusText.textContent = 'Abre las puertas encendidas y crúzalas.'
+    say(`¡La puerta ${today} ya se puede abrir!`, 'door')
+    nextUnlock = today < days.length ? nextUnlock + DAY_MS : NaN
+    window.setTimeout(refreshPrizes, Math.random() * 30_000)
+  }
+  const unlockTimer = window.setInterval(unlockTick, 1000)
+  unlockTick()
 
   const closeEmotes = () => {
     emotesWrap.classList.remove('is-open')
