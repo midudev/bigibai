@@ -1,6 +1,10 @@
-import { CanvasTexture, Color, InstancedMesh, Matrix4, Mesh, Quaternion, SRGBColorSpace, Sprite, SpriteMaterial, Vector3 } from 'three'
+import {
+  CanvasTexture, Color, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, NearestFilter, PlaneGeometry, Quaternion,
+  SRGBColorSpace, Sprite, SpriteMaterial, Vector3,
+} from 'three'
 import type { BufferGeometry, Material, Scene } from 'three'
 import { BOSSES, createBoss, type BossState, type Target } from './bosses'
+import { createRunner } from './runner'
 import { createShmup } from './shmup'
 import { DAMAGE } from './stats'
 import { Voxels } from './voxels'
@@ -60,6 +64,35 @@ export interface StageCtx {
 
 const flat = { jitter: 0 }
 const glow = { jitter: 0, glow: true }
+
+const hash = (n: number) => {
+  const x = Math.sin(n * 12.9898) * 43758.5453
+  return x - Math.floor(x)
+}
+
+const FIRE = [0xfff6d0, 0xffd23a, 0xff8a1a, 0xe8431c, 0x6b6672].map((hex) => new Color(hex))
+const fireColor = (age: number) => FIRE[age < 0.12 ? 0 : age < 0.36 ? 1 : age < 0.62 ? 2 : age < 0.9 ? 3 : 4]
+const EMBER = [new Color(0xffe08a), new Color(0xff7a1a)]
+const PILOT = [new Color(0xd8f6ff), new Color(0x3ab8ff)]
+const SLOT_COLD = new Color(0x4a1c0c)
+const SLOT_HOT = new Color(0xffd27a)
+
+function pixelShadow() {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 16
+  const g = canvas.getContext('2d')!
+  const img = g.createImageData(16, 16)
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      const edge = Math.min(x, y, 15 - x, 15 - y)
+      img.data[(y * 16 + x) * 4 + 3] = edge >= 2 ? 255 : edge === 1 ? 140 : 50
+    }
+  }
+  g.putImageData(img, 0, 0)
+  const tex = new CanvasTexture(canvas)
+  tex.magFilter = NearestFilter
+  return tex
+}
 
 const MODEL_BUILDERS = {
   pig: () => {
@@ -367,19 +400,21 @@ const MODEL_BUILDERS = {
     marble.box(-0.82, -0.12, -0.12, 1.64, 0.24, 0.24, 0xffffff, glow)
     return marble.build()
   },
-  flame: () => {
-    const flame = new Voxels(65)
-    flame.box(-0.5, 0, -0.5, 1, 1, 1, 0xff7a1a, glow)
-    flame.box(-0.52, 0, -0.3, 1.04, 0.8, 0.6, 0xffd23a, glow)
-    flame.box(-0.3, 0, -0.52, 0.6, 0.8, 1.04, 0xffd23a, glow)
-    return flame.build()
+  ember: () => {
+    const ember = new Voxels(65)
+    ember.box(-0.5, -0.5, -0.5, 1, 1, 1, 0xffffff, glow)
+    return ember.build()
   },
   nozzle: () => {
     const nozzle = new Voxels(66)
     nozzle.box(-0.5, -1, -0.5, 1, 1, 1, 0x33363f)
     nozzle.box(-0.3, -14, -0.3, 0.6, 13, 0.6, 0x4a4e5e)
-    nozzle.box(-0.4, 0, -0.4, 0.8, 0.08, 0.8, 0xff7a1a, glow)
     return nozzle.build()
+  },
+  slot: () => {
+    const slot = new Voxels(68)
+    slot.box(-0.4, 0, -0.4, 0.8, 0.08, 0.8, 0xffffff, glow)
+    return slot.build()
   },
   press: () => {
     const press = new Voxels(67)
@@ -524,6 +559,7 @@ const BEAM_SEGMENTS = 14
 
 export function createStage(ctx: StageCtx, def: StageDef, models: Models) {
   if (def.kind === 'ships') return createShmup(ctx, def)
+  if (def.kind === 'run') return createRunner(ctx, def)
   return createGround(ctx, def, models)
 }
 
@@ -1122,31 +1158,100 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
 
   // Trampas del parkour: los sopletes avisan con una llama pequeña y las prensas tiemblan antes de caer
   const JET = { off: 1.3, warn: 0.5, on: 1.2 }
+  const JET_CYCLE = JET.off + JET.warn + JET.on
+  const FLAME = { bits: 50, embers: 6, life: 0.42, pilot: 8 }
   const PRESS = { up: 1.9, warn: 0.6, fall: 0.15, down: 0.5, rise: 0.45, lift: 4.6 }
   const jets = def.traps.filter((t) => t.kind === 'jet')
   const presses = def.traps.filter((t) => t.kind === 'press').map((t) => ({ ...t, down: false }))
-  const flames = jets.length ? add(new InstancedMesh(models.flame, ctx.mat, jets.length)) : null
+  const flames = jets.length ? add(new InstancedMesh(models.ember, ctx.mat, jets.length * FLAME.bits)) : null
   const nozzles = jets.length ? add(new InstancedMesh(models.nozzle, ctx.mat, jets.length)) : null
+  const slots = jets.length ? add(new InstancedMesh(models.slot, ctx.mat, jets.length)) : null
   const rams = presses.length ? add(new InstancedMesh(models.press, ctx.mat, presses.length)) : null
-  jets.forEach((t, i) => nozzles!.setMatrixAt(i, m4.compose(p.set(t.x, t.y, t.z), q.identity(), s.set(t.w + 0.1, 1, t.d + 0.1))))
+  // El fuego da luz: no proyecta sombra
+  flames?.layers.disable(1)
+  slots?.layers.disable(1)
+  for (let i = 0; i < jets.length * FLAME.bits; i++) flames!.setColorAt(i, FIRE[0])
+  if (flames) flames.count = 0
+  jets.forEach((t, i) => {
+    m4.compose(p.set(t.x, t.y, t.z), q.identity(), s.set(t.w + 0.1, 1, t.d + 0.1))
+    nozzles!.setMatrixAt(i, m4)
+    slots!.setMatrixAt(i, m4)
+    slots!.setColorAt(i, SLOT_COLD)
+  })
+  const shadeTex = presses.length ? pixelShadow() : null
+  const shadeGeo = presses.length ? new PlaneGeometry(1, 1).rotateX(-Math.PI / 2) : null
+  const shades = presses.map((t) => {
+    const material = new MeshBasicMaterial({
+      color: 0x000000,
+      map: shadeTex,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    })
+    const shade = add(new Mesh(shadeGeo!, material))
+    shade.layers.disable(1)
+    shade.position.set(t.x, t.y + 0.02, t.z)
+    shade.scale.set(t.w - 0.1, 1, t.d - 0.1)
+    return shade
+  })
   const inside = (t: { x: number; z: number; w: number; d: number }, margin: number) =>
     Math.abs(pos.x - t.x) < t.w / 2 + margin && Math.abs(pos.z - t.z) < t.d / 2 + margin
   const updateTraps = () => {
-    if (flames) {
+    if (flames && slots) {
       let fn = 0
       for (let i = 0; i < jets.length; i++) {
         const t = jets[i]
-        const at = (time * hard + t.phase) % (JET.off + JET.warn + JET.on)
+        const at = (time * hard + t.phase) % JET_CYCLE
         const lit = at - JET.off - JET.warn
-        const tall = lit > 0 ? t.h * Math.min(1, lit * 8) : at > JET.off ? 0.6 + Math.sin(time * 40 + i) * 0.25 : 0
-        if (tall) {
-          const flick = 0.9 + Math.sin(time * 33 + i * 2) * 0.1
-          flames.setMatrixAt(fn++, m4.compose(p.set(t.x, t.y, t.z), q.identity(), s.set(t.w * flick, tall, t.d * flick)))
+        // Al apagarse, las últimas llamas siguen subiendo
+        const since = lit >= 0 ? lit : at + JET.on
+        const long = t.w > t.d
+        const reach = Math.max(t.w, t.d) / 2
+        const thin = Math.min(t.w, t.d) / 2
+        if (since < JET.on + FLAME.life) {
+          const grow = lit >= 0 ? Math.min(1, lit * 8) : 1
+          for (let k = 0; k < FLAME.bits; k++) {
+            const run = since / FLAME.life + k / FLAME.bits
+            const age = run % 1
+            if (since - age * FLAME.life > JET.on) continue
+            const seed = i * 131 + k * 17 + Math.floor(run) * 7
+            const ember = k >= FLAME.bits - FLAME.embers
+            const spread = ember ? 1 : 1 - age * 0.45
+            const size = ember
+              ? 0.14 + hash(seed + 2) * 0.08
+              : (0.6 + hash(seed + 2) * 0.35) * (age < 0.9 ? 1 - age * 0.55 : 0.4)
+            const along = (hash(seed) - 0.5) * 2 * (reach - 0.2) * spread + Math.sin(time * 9 + k * 1.7 + i) * 0.14 * age
+            const across = (hash(seed + 1) - 0.5) * 2 * thin * 0.45 * spread
+            const y = t.y + size / 2 + t.h * grow * age * (ember ? 1.35 : 1)
+            p.set(t.x + (long ? along : across), y, t.z + (long ? across : along))
+            flames.setMatrixAt(fn, m4.compose(p, q.identity(), s.set(size, size * 1.2, size)))
+            flames.setColorAt(fn++, ember ? EMBER[age < 0.6 ? 0 : 1] : fireColor(age + (hash(seed + 3) - 0.5) * 0.12))
+          }
+        } else if (at > JET.off) {
+          const warm = (at - JET.off) / JET.warn
+          for (let k = 0; k < FLAME.pilot; k++) {
+            const run = (time * hard) / 0.2 + k / FLAME.pilot
+            const age = run % 1
+            const seed = i * 131 + k * 17 + Math.floor(run) * 7
+            const size = (0.22 + warm * 0.2) * (1 - age * 0.6)
+            const along = ((k + 0.5) / FLAME.pilot - 0.5) * 2 * (reach - 0.15) + (hash(seed) - 0.5) * 0.2
+            p.set(t.x + (long ? along : 0), t.y + size / 2 + age * (0.5 + warm * 0.6), t.z + (long ? 0 : along))
+            flames.setMatrixAt(fn, m4.compose(p, q.identity(), s.set(size, size * 1.2, size)))
+            flames.setColorAt(fn++, warm > 0.7 ? EMBER[age < 0.4 ? 0 : 1] : PILOT[age < 0.4 ? 0 : 1])
+          }
         }
+        const heat = lit >= 0 ? 1 : at > JET.off ? ((at - JET.off) / JET.warn) * (0.6 + Math.sin(time * 40 + i) * 0.15) : Math.max(0, 1 - at / 0.6)
+        slots.setColorAt(i, color.copy(SLOT_COLD).lerp(SLOT_HOT, heat))
         if (lit > 0 && !ended && inside(t, 0.1) && pos.y + 1.8 > t.y && pos.y < t.y + t.h) ctx.hurt(0, 0)
       }
       flames.count = fn
-      if (fn > 0) flames.instanceMatrix.needsUpdate = true
+      if (fn > 0) {
+        flames.instanceMatrix.needsUpdate = true
+        flames.instanceColor!.needsUpdate = true
+      }
+      slots.instanceColor!.needsUpdate = true
     }
     presses.forEach((t, i) => {
       const at = (time * hard + t.phase) % (PRESS.up + PRESS.warn + PRESS.fall + PRESS.down + PRESS.rise)
@@ -1163,7 +1268,9 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
       }
       t.down = down
       rams!.setMatrixAt(i, m4.compose(p.set(t.x + shake, t.y + lift, t.z), q.identity(), s.set(t.w - 0.1, 1, t.d - 0.1)))
-      ctx.blob(t.x, t.y, t.z, Math.max(t.w, t.d) * 0.55)
+      const near = 1 - lift / PRESS.lift
+      const pulse = shake ? 0.12 * (0.5 + 0.5 * Math.sin(time * 24)) : 0
+      shades[i].material.opacity = 0.2 + near * near * 0.4 + pulse
       if (lift < 1.7 && !ended && inside(t, 0.2) && pos.y > t.y - 0.6 && pos.y < t.y + 1.5) ctx.hurt(0, 0)
     })
     if (rams) rams.instanceMatrix.needsUpdate = true
@@ -1561,6 +1668,9 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
       }
       for (const tex of numTexCache.values()) tex.dispose()
       numTexCache.clear()
+      for (const shade of shades) shade.material.dispose()
+      shadeGeo?.dispose()
+      shadeTex?.dispose()
       ctx.foeFlash.value = 0
       ctx.liquid(null)
     },

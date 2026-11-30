@@ -43,17 +43,21 @@ import {
   WebGLRenderTarget,
 } from 'three'
 import type { Object3D } from 'three'
-import { B, BELT, BLOCKS, D, DOOR_STYLES, H, LOOT, W, at, beltPoint, buildLeaf, buildProps, buildSkin, generate, type DoorSlot } from './world'
+import { B, BELT, BLOCKS, D, H, LOOT, W, at, beltPoint, buildProps, buildSkin, generate, type DoorSlot } from './world'
+import { buildLeaf, buildPorches, paintBadges, twinklePhases } from './doors'
+import { buildDecor } from './decor'
+import { buildGalletin, buildYeti, galletinAt, type GalletinPose } from './eggs'
 import { mulberry32 } from './voxels'
 import { DAMAGE, SPEED_STEP, STRENGTH_STEP, shieldTime, type PlayerStats } from './stats'
 import { FIELD, buildStage, type StageDef, type StageKind, type Weapon } from './stages'
 import { buildModels, createStage, disposeModels, type StageCtx, type StageHud, type StageRuntime, type StageSound } from './actors'
 import { disposeShmupModels } from './shmup'
 import { createPeersRenderer } from './peers'
+import { figureAnchor, loadFigure } from './figures'
 import type { EmoteId, LocalPose, RemotePeer } from './multiplayer'
 
 export type DoorState = 'locked' | 'unlocked' | 'today' | 'opened' | 'done'
-export type SecretId = 'plane' | 'vat' | 'ibai' | 'crown' | 'dragon' | 'disco'
+export type SecretId = 'plane' | 'vat' | 'ibai' | 'crown' | 'dragon' | 'disco' | 'galletin' | 'yeti'
 export type SoundName =
   | StageSound
   | 'break'
@@ -107,7 +111,7 @@ const SAVE_KEY = 'fabrica:partida'
 const VIEW_KEY = 'fabrica:camara'
 const CAM_DIST = 4.2
 const SAVE_VERSION = 2
-const OPEN_ANGLE = -1.95
+const OPEN_ANGLE = -1.62
 const CHUNK = 32
 const SHADOW_LAYER = 1
 // La isla es grande: su niebla empieza más lejos que la de las fases
@@ -120,14 +124,17 @@ const SUNSET = 18.5
 const LIGHT_MAX = 9
 const SUN_MIN = 0.45
 const UP = new Vector3(0, 1, 0)
-const TINTS: Record<DoorState, [number, number]> = {
-  locked: [0x2c3d66, 0x6f83ad],
-  unlocked: [0xf8b132, 0xf8b132],
-  today: [0xffd24a, 0xffd24a],
-  opened: [0xf8b132, 0xfff2c4],
-  done: [0x91e4bc, 0x91e4bc],
+// Las hojas guardan su color: las cerradas se ven algo más frías y las hechas, con un toque verde
+const TINTS: Record<DoorState, number> = {
+  locked: 0xc3cde6,
+  unlocked: 0xffffff,
+  today: 0xffffff,
+  opened: 0xffffff,
+  done: 0xd8f3e4,
 }
 const AO = [0.5, 0.68, 0.84, 1]
+// Bit de la clave de una cara que la marca como nevada
+const SNOW_BIT = 1 << 26
 const AO8 = new Uint8Array([128, 82, 41, 0])
 const OP8 = new Uint8Array([255, 191, 128, 64, 0])
 // Esquinas en orden abajo-izquierda, abajo-derecha, arriba-derecha, arriba-izquierda
@@ -351,42 +358,9 @@ function glowTexture() {
   return tex
 }
 
-function paintNumbersAtlas(canvas: HTMLCanvasElement) {
-  const cell = 96
-  const ctx = canvas.getContext('2d')!
-  ctx.clearRect(0, 0, canvas.width, canvas.height)
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  for (let i = 0; i < 24; i++) {
-    const x = (i % 6) * cell
-    const y = Math.floor(i / 6) * cell
-    const cx = x + cell / 2 + 2
-    const cy = y + cell / 2 + 3
-    // Placa con marco
-    ctx.fillStyle = '#10204a'
-    ctx.fillRect(x + 2, y + 2, 92, 92)
-    ctx.fillStyle = '#fff'
-    ctx.fillRect(x + 10, y + 10, 76, 76)
-    ctx.fillStyle = '#10204a'
-    ctx.font = `${i < 9 ? 48 : 32}px Pixel, monospace`
-    ctx.fillText(String(i + 1), cx, cy)
-    // Número pintado en la fachada: solo los dígitos, con contorno
-    ctx.font = `${i < 9 ? 64 : 40}px Pixel, monospace`
-    ctx.fillStyle = '#10204a'
-    for (const [ox, oy] of [[-4, 0], [4, 0], [0, -4], [0, 4], [-4, -4], [4, 4], [-4, 4], [4, -4]]) {
-      ctx.fillText(String(i + 1), cx + ox, cy + cell * 4 + oy)
-    }
-    ctx.fillStyle = '#fff'
-    ctx.fillText(String(i + 1), cx, cy + cell * 4)
-  }
-}
-
-function numbersAtlas() {
-  const cell = 96
+function badgeAtlas(states: Record<number, string>) {
   const canvas = document.createElement('canvas')
-  canvas.width = cell * 6
-  canvas.height = cell * 8
-  paintNumbersAtlas(canvas)
+  paintBadges(canvas, states)
   const tex = new CanvasTexture(canvas)
   tex.colorSpace = SRGBColorSpace
   tex.magFilter = NearestFilter
@@ -415,12 +389,6 @@ export async function createFactory(opts: FactoryOptions) {
   const { stage: root, canvas, reducedMotion } = opts
   const states = { ...opts.states }
   let stats = { ...opts.stats }
-
-  // Carga la fuente en paralelo mientras se genera el mundo y las texturas
-  const fontReady = Promise.race([
-    document.fonts.load('30px Pixel'),
-    new Promise((resolve) => setTimeout(resolve, 1500)),
-  ])
 
   const isMobile =
     matchMedia('(pointer: coarse), (hover: none)').matches ||
@@ -599,9 +567,21 @@ export async function createFactory(opts: FactoryOptions) {
           } else {
             diffuseColor.rgb *= 1.3;
           }`
-              : `diffuseColor *= texture(uBlockAtlas, vec3(vBlockUv, vTile));
+              : `diffuseColor *= texture(uBlockAtlas, vec3(vBlockUv, mod(vTile, 16.0)));
           if (vColor.a < 0.5) {
             vec3 n = vNormalW;
+            // Nieve sobre lo más alto de cada columna, con un reborde que gotea por los lados
+            if (vTile > 15.5) {
+              ivec3 sc = ivec3(floor(vWorld - n * 0.01));
+              vec2 tx = floor(fract(vBlockUv) * 16.0);
+              float grain = fract(sin(dot(tx + vec2(float(sc.x + sc.z * 3), float(sc.y)), vec2(12.9898, 78.233))) * 43758.5453);
+              vec3 snowCol = vec3(0.88, 0.92, 1.0) * (0.94 + grain * 0.06);
+              if (n.y > 0.5) diffuseColor.rgb = snowCol;
+              else {
+                float drip = fract(sin((tx.x + float(sc.x * 7 + sc.z * 13 + sc.y * 3)) * 91.7) * 43758.5453);
+                if (15.0 - tx.y < 2.0 + floor(drip * 3.0) + step(0.86, drip) * 3.0) diffuseColor.rgb = snowCol * 0.96;
+              }
+            }
             ivec3 cell = ivec3(floor(vWorld - n * 0.01));
             uint h = uint(cell.x * 73856093) ^ uint(cell.y * 19349663) ^ uint(cell.z * 83492791);
             diffuseColor.rgb *= 0.95 + float(h & 15u) * 0.00625;
@@ -609,7 +589,7 @@ export async function createFactory(opts: FactoryOptions) {
             float vis = vNdl > 0.0 ? sunVisibility() : 0.0;
             float sun = vNdl * vis * (0.5 + 0.5 * ao);
             // Brillo especular según el tipo de bloque (acero, baldosa, tubería, chocolate, cristal)
-            int ti = int(vTile + 0.5);
+            int ti = int(mod(vTile, 16.0) + 0.5);
             float spec = 0.0;
             if (vis > 0.01) {
               float shiny = (ti == 14) ? 0.45 : (ti == 0 || ti == 1 || ti == 8) ? 0.22 : (ti == 4) ? 0.18 : 0.06;
@@ -762,6 +742,13 @@ export async function createFactory(opts: FactoryOptions) {
     OPAQUE[t] = isOpaque(t) ? 1 : 0
     GLOW[t] = BLOCKS[t]?.glow ? 1 : 0
   }
+  // Bloques que se cubren de nieve cuando nada los tapa por encima
+  const SNOWY = new Uint8Array(64)
+  for (const t of [
+    B.STEEL, B.STEEL_LIGHT, B.STEEL_DARK, B.PIPE, B.PIPE_BLUE, B.CHOC, B.CHOC_LIGHT, B.GOLD, B.RED, B.GREEN, B.CREAM,
+    B.WOOD, B.PURPLE, B.VAT, B.BRICK, B.STONE, B.DARK_STONE, B.ROOF_RED, B.ROOF_BLUE, B.GLASS, B.ICE, B.CANDY, B.GINGER,
+    B.COAL, B.PINK, B.FRAME, B.FRAME_WOOD, B.FRAME_STONE, B.FRAME_GOLD, B.FRAME_CANDY, B.PLASTER, B.TIMBER,
+  ]) SNOWY[t] = 1
   const hubLightVol = new Uint8Array(CELLS)
   const stageLightVol = new Uint8Array(CELLS)
   let lightVol = hubLightVol
@@ -1101,7 +1088,7 @@ export async function createFactory(opts: FactoryOptions) {
       const r = palette8[t * 3]
       const g = palette8[t * 3 + 1]
       const b = palette8[t * 3 + 2]
-      const tile = TILE_OF[t] ?? TILE.PLATE
+      const tile = (TILE_OF[t] ?? TILE.PLATE) | (key & SNOW_BIT ? 16 : 0)
       const em = GLOW[t] ? 255 : 0
       const ao0i = (key >> 6) & 3
       const ao1i = (key >> 8) & 3
@@ -1155,6 +1142,7 @@ export async function createFactory(opts: FactoryOptions) {
 
     // Empaqueta (t, ao0..3, open0..3) en 26 bits para fusionar también tiras 1D con gradiente lineal de AO/sombra
     const UNIFORM_GLOW_BITS = (3 << 6) | (3 << 8) | (3 << 10) | (3 << 12) | (4 << 14) | (4 << 17) | (4 << 20) | (4 << 23)
+    const snowCaps = blocks === hubBlocks
     const packCell = (x: number, y: number, z: number, t: number, f: number, sunlit: boolean) => {
       if (GLOW[t]) return t | UNIFORM_GLOW_BITS
       const face = FACES[f]
@@ -1163,7 +1151,7 @@ export async function createFactory(opts: FactoryOptions) {
       const py = y + n[1]
       const pz = z + n[2]
       const fs = sunlit ? sunAt(px, py, pz) : 1
-      let key = t
+      let key = t | (snowCaps && f !== 3 && SNOWY[t] && y >= roof[x | (z << 7)] ? SNOW_BIT : 0)
       for (let k = 0; k < 4; k++) {
         const c = face.c[k]
         const o1 = c[face.a[0]] * 2 - 1
@@ -1826,37 +1814,23 @@ export async function createFactory(opts: FactoryOptions) {
     const type = isOpen(slots[i].day) ? B.AIR : B.DOOR_CELL
     for (const cell of doorCells[i]) hubBlocks[cell] = type
   }
-  // Todas las hojas de las puertas en un único BatchedMesh (1 draw call en vez de 11)
-  const leafGeos = new Map<string, BufferGeometry>()
-  let totalLeaves = 0
-  let totalVerts = 0
-  let totalIndices = 0
-  for (const slot of slots) {
-    const count = DOOR_STYLES[slot.style].leaves
-    totalLeaves += count
-    for (let n = 0; n < count; n++) {
-      const key = `${slot.style}:${n}`
-      if (!leafGeos.has(key)) {
-        const geo = buildLeaf(slot.style, n === 1)
-        leafGeos.set(key, geo)
-        totalVerts += geo.attributes.position.count
-        totalIndices += geo.index!.count
-      }
-    }
-  }
-  const doorBatch = castShadow(fixed(new BatchedMesh(totalLeaves, totalVerts, totalIndices, matProp)))
+  // Todas las hojas de las puertas en un único BatchedMesh; cada puerta tiene su color y su tamaño
+  const leafGeos = slots.map((slot) => Array.from({ length: slot.leaves }, (_, n) => buildLeaf(slot, n === 1)))
+  const allLeaves = leafGeos.flat()
+  const doorBatch = castShadow(fixed(new BatchedMesh(
+    allLeaves.length,
+    allLeaves.reduce((sum, geo) => sum + geo.attributes.position.count, 0),
+    allLeaves.reduce((sum, geo) => sum + geo.index!.count, 0),
+    matProp
+  )))
   doorBatch.frustumCulled = false
   doorBatch.perObjectFrustumCulled = false
   doorBatch.sortObjects = false
-  const leafGeoIds = new Map<string, number>()
-  for (const [key, geo] of leafGeos) {
-    leafGeoIds.set(key, doorBatch.addGeometry(geo))
-    geo.dispose()
-  }
   const doorLeaves: { index: number; mirror: boolean }[][] = slots.map(() => [])
-  slots.forEach((slot, i) => {
-    for (let n = 0; n < DOOR_STYLES[slot.style].leaves; n++) {
-      const geoId = leafGeoIds.get(`${slot.style}:${n}`)!
+  slots.forEach((_slot, i) => {
+    for (let n = 0; n < leafGeos[i].length; n++) {
+      const geoId = doorBatch.addGeometry(leafGeos[i][n])
+      leafGeos[i][n].dispose()
       doorLeaves[i].push({ index: doorBatch.addInstance(geoId), mirror: n === 1 })
     }
   })
@@ -1880,6 +1854,51 @@ export async function createFactory(opts: FactoryOptions) {
       doorBatch.setMatrixAt(index, m4.compose(p.set(hx, slot.y, hz), q, one))
     }
   }
+
+  // Pórticos de las puertas, adornos de la isla y bombillas que titilan cada una a su ritmo
+  const porchParts = buildPorches(slots)
+  const decorParts = buildDecor(original, world.lights, world.wheels, lowEnd)
+  const porches = castShadow(fixed(new Mesh(porchParts.porches, matProp)))
+  const decor = castShadow(fixed(new Mesh(decorParts.decor, matProp)))
+  const bulbMat = new ShaderMaterial({
+    uniforms: {
+      uTime: skyUniforms.uTime,
+      uFog: { value: fog.color },
+      uTwinkle: { value: reducedMotion ? 0 : 1 },
+    },
+    vertexShader: `
+      attribute vec4 color;
+      varying vec3 vColor;
+      varying float vPhase;
+      varying float vDepth;
+      void main() {
+        vColor = color.rgb;
+        vPhase = color.a;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vDepth = -mv.z;
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uTwinkle;
+      uniform vec3 uFog;
+      varying vec3 vColor;
+      varying float vPhase;
+      varying float vDepth;
+      void main() {
+        float tw = mix(0.8, 0.5 + 0.5 * sin(uTime * 2.4 + vPhase * 6.2832), uTwinkle);
+        vec3 col = vColor * (0.7 + tw * 0.9);
+        gl_FragColor = vec4(mix(col, uFog, smoothstep(${HUB_FOG[0]}.0, ${HUB_FOG[1]}.0, vDepth) * 0.85), 1.0);
+        #include <colorspace_fragment>
+      }`,
+  })
+  const bulbs = fixed(new Group())
+  bulbs.add(new Mesh(twinklePhases(porchParts.bulbs), bulbMat), new Mesh(twinklePhases(decorParts.bulbs), bulbMat))
+  for (const mesh of bulbs.children) {
+    mesh.matrixAutoUpdate = false
+    mesh.updateMatrix()
+  }
+  disposables.push(porchParts.porches, porchParts.bulbs, decorParts.decor, decorParts.bulbs, bulbMat)
 
   // Portales: un remolino pixelado en el hueco de cada puerta abierta
   const portalGeo = new BufferGeometry()
@@ -1939,60 +1958,48 @@ export async function createFactory(opts: FactoryOptions) {
     portals.visible = pos.length > 0 && !stage
   }
 
-  // Números de las puertas: carteles fijos en el escenario, todos en una sola malla
-  const signOf: number[] = []
-  slots.forEach((slot, i) => slot.signs.forEach(() => signOf.push(i)))
-  const SIGNS = signOf.length
+  // Medallones con el número de cada puerta, todos en una sola malla. El de hoy late y lanza destellos
+  const BADGES = slots.length
   const numGeo = new BufferGeometry()
-  const nPos = new Float32Array(SIGNS * 4 * 3)
-  const nUv = new Float32Array(SIGNS * 4 * 2)
-  const nTint = new Float32Array(SIGNS * 4 * 3)
-  const nPulse = new Float32Array(SIGNS * 4)
-  const nIdx = new Uint16Array(SIGNS * 6)
+  const nPos = new Float32Array(BADGES * 4 * 3)
+  const nUv = new Float32Array(BADGES * 4 * 2)
+  const nPulse = new Float32Array(BADGES * 4)
+  const nIdx = new Uint16Array(BADGES * 6)
   const corners = [-1, -1, 1, -1, 1, 1, -1, 1]
-  slots
-    .flatMap((slot) => slot.signs.map((sign) => ({ sign, d: slot.day - 1 })))
-    .forEach(({ sign, d }, i) => {
-      const { c, u, v } = sign
-      const u0 = (d % 6) / 6
-      const v0 = 1 - (Math.floor(d / 6) + (sign.stencil ? 4 : 0)) / 8
-      for (let k = 0; k < 4; k++) {
-        const a = corners[k * 2]
-        const b = corners[k * 2 + 1]
-        nPos.set([c[0] + u[0] * a + v[0] * b, c[1] + u[1] * a + v[1] * b, c[2] + u[2] * a + v[2] * b], (i * 4 + k) * 3)
-        nUv.set([u0 + (a > 0 ? 1 / 6 : 0), v0 - (b > 0 ? 0 : 1 / 8)], (i * 4 + k) * 2)
-      }
-      nIdx.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3], i * 6)
-    })
+  slots.forEach((slot, i) => {
+    const { c, u, v } = slot.signs[0]
+    const d = slot.day - 1
+    const u0 = (d % 6) / 6
+    const v0 = 1 - Math.floor(d / 6) / 4
+    for (let k = 0; k < 4; k++) {
+      const a = corners[k * 2]
+      const b = corners[k * 2 + 1]
+      nPos.set([c[0] + u[0] * a + v[0] * b, c[1] + u[1] * a + v[1] * b, c[2] + u[2] * a + v[2] * b], (i * 4 + k) * 3)
+      nUv.set([u0 + (a > 0 ? 1 / 6 : 0), v0 - (b > 0 ? 0 : 1 / 4)], (i * 4 + k) * 2)
+    }
+    nIdx.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3], i * 6)
+  })
   numGeo.setAttribute('position', new BufferAttribute(nPos, 3))
   numGeo.setAttribute('uv', new BufferAttribute(nUv, 2))
-  numGeo.setAttribute('aTint', new BufferAttribute(nTint, 3))
   numGeo.setAttribute('aPulse', new BufferAttribute(nPulse, 1))
   numGeo.setIndex(new BufferAttribute(nIdx, 1))
   let disposed = false
-  const { tex: atlas, canvas: atlasCanvas } = numbersAtlas()
-  fontReady.then(() => {
-    if (disposed) return
-    paintNumbersAtlas(atlasCanvas)
-    atlas.needsUpdate = true
-  })
+  const { tex: atlas, canvas: atlasCanvas } = badgeAtlas(states)
   const numMat = new ShaderMaterial({
     uniforms: {
       uMap: { value: atlas },
       uTime: skyUniforms.uTime,
       uFog: { value: fog.color },
       uAmbient: ambient,
+      uMotion: { value: reducedMotion ? 0 : 1 },
     },
     vertexShader: `
-      attribute vec3 aTint;
       attribute float aPulse;
       varying vec2 vUv;
-      varying vec3 vTint;
       varying float vPulse;
       varying float vDepth;
       void main() {
         vUv = uv;
-        vTint = aTint;
         vPulse = aPulse;
         vec4 mv = modelViewMatrix * vec4(position, 1.0);
         vDepth = -mv.z;
@@ -2001,17 +2008,21 @@ export async function createFactory(opts: FactoryOptions) {
     fragmentShader: `
       uniform sampler2D uMap;
       uniform float uTime;
+      uniform float uMotion;
       uniform vec3 uFog;
       uniform vec3 uAmbient;
       varying vec2 vUv;
-      varying vec3 vTint;
       varying float vPulse;
       varying float vDepth;
       void main() {
         vec4 c = texture2D(uMap, vUv);
         if (c.a < 0.5) discard;
-        // De noche el cartel sigue encendido; el de hoy parpadea
-        vec3 col = c.rgb * vTint * mix(uAmbient, vec3(1.0), 0.7) * (1.0 + vPulse * (0.25 + 0.25 * sin(uTime * 5.0)));
+        // De noche el medallón sigue encendido; el de hoy late y lo cruza un brillo
+        vec2 cell = fract(vUv * vec2(6.0, 4.0));
+        float sweep = fract(uTime * 0.32) * 2.6 - 0.8;
+        float shine = (1.0 - smoothstep(0.0, 0.07, abs(cell.x + cell.y - sweep * 2.0))) * vPulse * uMotion;
+        vec3 col = c.rgb * mix(uAmbient, vec3(1.0), 0.75) * (1.0 + vPulse * uMotion * (0.18 + 0.18 * sin(uTime * 4.0)));
+        col += shine * 0.55;
         gl_FragColor = vec4(mix(col, uFog, smoothstep(${HUB_FOG[0]}.0, ${HUB_FOG[1]}.0, vDepth) * 0.85), 1.0);
         #include <colorspace_fragment>
       }`,
@@ -2023,21 +2034,14 @@ export async function createFactory(opts: FactoryOptions) {
 
   const paintDoor = (i: number) => {
     const state = states[slots[i].day] ?? 'locked'
-    const [leafHex, numHex] = TINTS[state]
-    color.set(leafHex)
-    for (const { index } of doorLeaves[i]) {
-      doorBatch.setColorAt(index, color)
-    }
-    color.set(numHex)
-    for (let n = 0; n < SIGNS; n++) {
-      if (signOf[n] !== i) continue
-      for (let k = 0; k < 4; k++) {
-        nTint.set([color.r, color.g, color.b], (n * 4 + k) * 3)
-        nPulse[n * 4 + k] = state === 'today' ? 1 : 0
-      }
-    }
-    numGeo.attributes.aTint.needsUpdate = true
+    color.set(TINTS[state])
+    for (const { index } of doorLeaves[i]) doorBatch.setColorAt(index, color)
+    for (let k = 0; k < 4; k++) nPulse[i * 4 + k] = state === 'today' ? 1 : 0
     numGeo.attributes.aPulse.needsUpdate = true
+  }
+  const paintBadgeAtlas = () => {
+    paintBadges(atlasCanvas, states)
+    atlas.needsUpdate = true
   }
   slots.forEach((slot, i) => {
     doorAngle[i] = doorGoal[i] = isOpen(slot.day) ? OPEN_ANGLE : 0
@@ -2116,9 +2120,68 @@ export async function createFactory(opts: FactoryOptions) {
   const plane = { position: planePos }
   let ibaiScale = 1.7
   const q2 = new Quaternion()
+
+  // La figura de chocolate de cada casilla flota sobre su puerta; la de hoy da vueltas
+  const figures = fixed(new Group())
+  const figureSpots: { x: number; y: number; z: number }[] = []
+  const blockedAt = (x: number, y: number, z: number) => {
+    x = Math.floor(x)
+    y = Math.floor(y)
+    z = Math.floor(z)
+    return x >= 0 && y >= 0 && z >= 0 && x < W && y < H && z < D && isSolid(original[at(x, y, z)])
+  }
+  const figureIds: (number | undefined)[] = []
+  let figureBatch: BatchedMesh | null = null
+  let figuresPlaced = false
+  const placeFigure = (i: number) => {
+    const id = figureIds[i]
+    if (id === undefined || !figureBatch) return
+    const f = figureSpots[i]
+    const spin = reducedMotion ? 0 : states[slots[i].day] === 'today' ? time * 1.3 : Math.sin(time * 0.7 + i * 1.3) * 0.45
+    q.setFromAxisAngle(UP, slots[i].angle + spin)
+    p.set(f.x, f.y + (reducedMotion ? 0 : Math.sin(time * 1.4 + i) * 0.1), f.z)
+    figureBatch.setMatrixAt(id, m4.compose(p, q, one))
+  }
+  void Promise.allSettled(slots.map((slot) => loadFigure(slot.day, lowEnd ? 24 : 32))).then((results) => {
+    const geos = results.map((r) => (r.status === 'fulfilled' ? r.value : null))
+    const ready = geos.filter((geo) => geo !== null)
+    if (disposed || !ready.length) {
+      for (const geo of ready) geo.dispose()
+      return
+    }
+    const verts = ready.reduce((sum, geo) => sum + geo.attributes.position.count, 0)
+    const indices = ready.reduce((sum, geo) => sum + geo.index!.count, 0)
+    const batch = castShadow(fixed(new BatchedMesh(ready.length, verts, indices, matProp), figures))
+    batch.frustumCulled = false
+    geos.forEach((geo, i) => {
+      if (!geo) return
+      figureSpots[i] = figureAnchor(slots[i], geo, blockedAt)
+      figureIds[i] = batch.addInstance(batch.addGeometry(geo))
+      geo.dispose()
+    })
+    figureBatch = batch
+  })
+
   const peers = createPeersRenderer({ skin, matProp, castShadow, reducedMotion: opts.reducedMotion })
   scene.add(peers.group)
-  const hubObjects: Object3D[] = [doorBatch, portals, numbers, propBatch, peers.group]
+  // Secretos que se mueven: Galletín recorre la aldea a saltos y un yeti bebé espera dentro del iglú
+  const eggGeos = [buildGalletin(), buildYeti()]
+  const galletin = castShadow(moving(new Group()))
+  galletin.add(castShadow(new Mesh(eggGeos[0], matProp)))
+  galletin.children[0].position.y = -0.55
+  const yeti = castShadow(moving(new Group()))
+  yeti.add(castShadow(new Mesh(eggGeos[1], matProp)))
+  yeti.position.set(SPOT.yeti[0], SPOT.yeti[1], SPOT.yeti[2])
+  disposables.push(...eggGeos)
+  const galletinPose: GalletinPose = { x: 0, z: 0, yaw: 0, hop: 0, flip: 0, size: 0 }
+  // Suelo bajo Galletín: el de la isla, o lo que alguien haya puesto encima
+  const groundAt = (x: number, z: number) => {
+    let y = world.spawn.y
+    while (y < world.spawn.y + 4 && isSolid(get(Math.floor(x), y, Math.floor(z)))) y++
+    return y
+  }
+
+  const hubObjects: Object3D[] = [doorBatch, porches, decor, bulbs, portals, numbers, propBatch, figures, galletin, yeti, peers.group]
 
   // Sombras de contacto: un disco pixelado bajo cada personaje, todos en una sola malla
   const BLOBS = 96
@@ -2344,6 +2407,11 @@ export async function createFactory(opts: FactoryOptions) {
   let warpDay = 0
   // Fases de naves: vista cenital, sin gravedad y dentro del campo
   const flying = () => stage?.def.kind === 'ships'
+  // Fase de correr: se avanza solo, se cambia de carril de un toque y la cámara va detrás
+  const sprinting = () => stage?.def.kind === 'run'
+  let runLane = 1
+  let runTurn = 0
+  let runView: number | null = null
   let shipDist = 24
   const bound = () => {
     pos.x = Math.max(FIELD.x - FIELD.hx + 0.6, Math.min(FIELD.x + FIELD.hx - 0.6, pos.x))
@@ -2506,6 +2574,7 @@ export async function createFactory(opts: FactoryOptions) {
     if (i === undefined) return
     states[day] = state
     paintDoor(i)
+    paintBadgeAtlas()
     syncDoorCell(i)
     doorGoal[i] = isOpen(day) ? OPEN_ANGLE : 0
     buildPortals()
@@ -2632,8 +2701,10 @@ export async function createFactory(opts: FactoryOptions) {
     stageGlows.visible = def.bounds !== null
     stageHour = def.hour
     const space = def.kind === 'ships'
-    fog.near = space ? 300 : 42
-    fog.far = space ? 400 : 125
+    const run = def.kind === 'run'
+    // En la de correr, la niebla tapa el final del pasillo mientras da vueltas
+    fog.near = space ? 300 : run ? 30 : 42
+    fog.far = space ? 400 : run ? 80 : 125
     snow.visible = !space
     clouds.visible = !space
     blobStage = 0
@@ -2642,7 +2713,10 @@ export async function createFactory(opts: FactoryOptions) {
     pos.set(def.spawn.x, def.spawn.y, def.spawn.z)
     vel.set(0, 0, 0)
     yaw = def.spawn.yaw
-    pitch = 0
+    pitch = run ? -0.3 : 0
+    runLane = 1
+    runTurn = 0
+    runCamera(run)
     stage = {
       def,
       run: null as unknown as StageRuntime,
@@ -2659,7 +2733,8 @@ export async function createFactory(opts: FactoryOptions) {
     emitHud({})
   }
   const faceDoor = (slot: DoorSlot) => {
-    pos.set(slot.cx + slot.nx * 2.4, slot.y, slot.cz + slot.nz * 2.4)
+    const back = 2.2 + slot.w * 0.45
+    pos.set(slot.cx + slot.nx * back, slot.y, slot.cz + slot.nz * back)
     while (hits(pos.x, pos.y, pos.z) && pos.y < H) pos.y++
     vel.set(0, 0, 0)
     yaw = slot.angle
@@ -2708,6 +2783,7 @@ export async function createFactory(opts: FactoryOptions) {
     updateSky()
     shadowDirty = true
     faceDoor(slot)
+    runCamera(false)
     setHand()
     emitInventory()
     opts.onStage({ type: 'exit' })
@@ -2736,6 +2812,7 @@ export async function createFactory(opts: FactoryOptions) {
   }
   const spots = [
     { pos: plane.position, r: 3, far: 200, tap: () => trigger('plane') },
+    { pos: galletin.position, r: 0.9, far: 25, tap: () => trigger('galletin') },
     {
       pos: new Vector3(SPOT.ibai[0], SPOT.ibai[1] + 2.8, SPOT.ibai[2]),
       r: 2.2,
@@ -2827,12 +2904,26 @@ export async function createFactory(opts: FactoryOptions) {
     dir.copy(p).sub(eye).normalize()
   }
   const setView = (value: number) => {
+    if (sprinting()) return
     view = value % 3
     camDist = CAM_DIST
     setHand()
     try {
       localStorage.setItem(VIEW_KEY, String(view))
     } catch {}
+    opts.onView?.(view)
+  }
+  // Mientras se corre, vista desde detrás sin tocar la que tenía elegida el jugador
+  const runCamera = (on: boolean) => {
+    if (on === (runView !== null)) return
+    if (on) {
+      runView = view
+      view = 1
+    } else {
+      view = runView!
+      runView = null
+    }
+    camDist = CAM_DIST
     opts.onView?.(view)
   }
 
@@ -2864,6 +2955,7 @@ export async function createFactory(opts: FactoryOptions) {
       pos.z += dy * scale
       return bound()
     }
+    if (sprinting()) return
     yaw -= dx * speed
     pitch = Math.max(-1.5, Math.min(1.5, pitch - dy * speed))
   }
@@ -3030,7 +3122,9 @@ export async function createFactory(opts: FactoryOptions) {
       speedNow = 0
       return
     }
-    const jump = !stage?.over && (jumpHeld || keys.has('Space') || !!bot?.jump)
+    const pace = stage && !stage.over && 'pace' in stage.run ? stage.run.pace : null
+    // Corriendo, hacia delante también se salta
+    const jump = !stage?.over && (jumpHeld || keys.has('Space') || !!bot?.jump || (pace !== null && f > 0.5))
     const bx = Math.floor(pos.x)
     const bz = Math.floor(pos.z)
     const wasLiquid = inLiquid
@@ -3045,8 +3139,17 @@ export async function createFactory(opts: FactoryOptions) {
     const sin = Math.sin(yaw)
     const cos = Math.cos(yaw)
     const grip = Math.min(1, dt * (onGround || inLiquid ? 14 : 4.5))
-    vel.x += ((-sin * f + cos * s) * speed - vel.x) * grip
-    vel.z += ((-cos * f - sin * s) * speed - vel.z) * grip
+    if (pace !== null && stage?.def.lane) {
+      const turn = s > 0.5 ? 1 : s < -0.5 ? -1 : 0
+      if (turn && turn !== runTurn) runLane = Math.max(0, Math.min(2, runLane + turn))
+      runTurn = turn
+      const { x0, x1 } = stage.def.lane
+      vel.x = Math.max(-13, Math.min(13, (x0 + ((x1 - x0 + 1) / 3) * (runLane + 0.5) - pos.x) * 12))
+      vel.z += (-pace - vel.z) * Math.min(1, dt * 6)
+    } else {
+      vel.x += ((-sin * f + cos * s) * speed - vel.x) * grip
+      vel.z += ((-cos * f - sin * s) * speed - vel.z) * grip
+    }
 
     if (inLiquid) vel.y += ((jump ? 4.2 : -1.6) - vel.y) * Math.min(1, dt * 5)
     else {
@@ -3527,6 +3630,31 @@ export async function createFactory(opts: FactoryOptions) {
       q.setFromAxisAngle(UP, Math.atan2(pos.x - SPOT.ibai[0], pos.z - SPOT.ibai[2]))
       propBatch.setMatrixAt(ibaiId, m4.compose(p.set(SPOT.ibai[0], SPOT.ibai[1] + Math.sin(time * 1.6) * 0.25 + hop, SPOT.ibai[2]), q, scale.setScalar(ibaiScale)))
 
+      if (figureBatch && !(reducedMotion && figuresPlaced)) {
+        for (let i = 0; i < slots.length; i++) placeFigure(i)
+        figuresPlaced = true
+      }
+
+      const gp = galletinAt(time, galletinPose)
+      galletin.visible = !!gp
+      if (gp) {
+        const ground = groundAt(gp.x, gp.z)
+        const hop = reducedMotion ? 0 : gp.hop
+        galletin.position.set(gp.x, ground + hop + 0.55 * gp.size, gp.z)
+        galletin.quaternion.setFromAxisAngle(UP, gp.yaw)
+        if (gp.flip && !reducedMotion) galletin.quaternion.multiply(q2.setFromAxisAngle(p.set(1, 0, 0), gp.flip))
+        galletin.scale.setScalar(1.15 * Math.max(0.01, gp.size))
+        blob(gp.x, ground, gp.z, 0.45 * gp.size)
+        if (Math.hypot(pos.x - gp.x, pos.z - gp.z) < 1.6 && Math.abs(pos.y - ground) < 2) triggerOnce('galletin')
+      } else galletin.position.y = -100
+
+      // El yeti mira a quien entra en el iglú y da saltitos de alegría
+      const near = Math.hypot(pos.x - SPOT.yeti[0], pos.z - SPOT.yeti[2]) < 4.6 && pos.y < SPOT.yeti[1] + 4
+      if (near) triggerOnce('yeti')
+      yeti.rotation.y = near ? Math.atan2(pos.x - SPOT.yeti[0], pos.z - SPOT.yeti[2]) : -Math.PI / 2
+      yeti.position.y = SPOT.yeti[1] + (near && !reducedMotion ? Math.abs(Math.sin(time * 6)) * 0.3 : 0)
+      yeti.scale.set(1.1, 1.1 * (1 + Math.sin(time * 2) * 0.03), 1.1)
+
       const dragonY = SPOT.dragon[1] + Math.sin(time * 1.4) * 0.3
       q.setFromAxisAngle(UP, Math.atan2(pos.x - SPOT.dragon[0], pos.z - SPOT.dragon[2]))
       propBatch.setMatrixAt(dragonId, m4.compose(p.set(SPOT.dragon[0], dragonY, SPOT.dragon[2]), q, scale.setScalar(1.5)))
@@ -3636,6 +3764,7 @@ export async function createFactory(opts: FactoryOptions) {
         timeScale = value
       },
       solid: (x: number, y: number, z: number) => isSolid(get(Math.floor(x), Math.floor(y), Math.floor(z))),
+      galletin: () => ({ visible: galletin.visible, x: galletin.position.x, y: galletin.position.y, z: galletin.position.z }),
       perf: () => ({
         isMobile,
         lowEnd,
@@ -3754,6 +3883,7 @@ export async function createFactory(opts: FactoryOptions) {
       for (const item of disposables) item.dispose()
       doorBatch.dispose()
       propBatch.dispose()
+      figureBatch?.dispose()
       blobs.dispose()
       renderer.dispose()
     },

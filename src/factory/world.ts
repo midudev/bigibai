@@ -126,28 +126,25 @@ export const LOOT = [B.GOLD, B.TEAL, B.PURPLE, B.RED, B.CREAM, B.BOUNCE, B.GLOW,
 
 export const BELT = { length: 88, speed: 2.5 }
 
-// Cada estilo de puerta tiene su tamaño: ancho, alto y número de hojas
+// Cada estilo de puerta tiene su tamaño por defecto, sus hojas y su color
 export const DOOR_STYLES = {
-  panel: { w: 1, h: 2, leaves: 1 },
-  candy: { w: 1, h: 2, leaves: 1 },
-  porthole: { w: 1, h: 2, leaves: 1 },
-  tall: { w: 1, h: 3, leaves: 1 },
-  barn: { w: 2, h: 2, leaves: 2 },
-  vault: { w: 2, h: 2, leaves: 1 },
-  gate: { w: 2, h: 3, leaves: 2 },
-  shutter: { w: 3, h: 3, leaves: 2 },
+  panel: { w: 2, h: 3, leaves: 2, paint: 0xb8323c },
+  candy: { w: 2, h: 3, leaves: 2, paint: 0xfbf4ec },
+  porthole: { w: 2, h: 3, leaves: 1, paint: 0x4f74b0 },
+  tall: { w: 2, h: 4, leaves: 2, paint: 0x6b3d24 },
+  barn: { w: 3, h: 3, leaves: 2, paint: 0xb5322e },
+  vault: { w: 3, h: 3, leaves: 1, paint: 0x3d4a66 },
+  gate: { w: 3, h: 4, leaves: 2, paint: 0x7a4a26 },
+  shutter: { w: 4, h: 4, leaves: 2, paint: 0x2f6fb8 },
 } as const
 export type DoorStyle = keyof typeof DOOR_STYLES
-// Dónde va el número: placa en el dintel, pintado en la fachada, farolillo colgante o felpudo con placa
-type SignKind = 'plaque' | 'big' | 'lantern' | 'mat'
 type Vec3 = [number, number, number]
 
 export interface DoorSign {
-  // Centro y semiejes del cartel
+  // Centro y semiejes del medallón
   c: Vec3
   u: Vec3
   v: Vec3
-  stencil: boolean
 }
 
 export interface DoorSlot {
@@ -155,6 +152,11 @@ export interface DoorSlot {
   style: DoorStyle
   w: number
   h: number
+  leaves: number
+  frame: number
+  paint: number
+  // Radio del medallón con el número
+  badge: number
   // Celda de la jamba izquierda; el hueco sigue hacia la derecha de quien mira la puerta
   x: number
   y: number
@@ -167,6 +169,9 @@ export interface DoorSlot {
   cz: number
   signs: DoorSign[]
 }
+
+// Guirnalda de bombillas: de un extremo al otro, con su comba
+export type Strand = [number, number, number, number, number, number, number]
 
 export const at = (x: number, y: number, z: number) => x | (z << 7) | (y << 14)
 
@@ -183,7 +188,7 @@ export function beltPoint(d: number, out: { x: number; z: number }) {
 // Caminos de adoquín entre la plaza y cada edificio
 const PATHS = [
   [62, 81, 66, 119], [62, 31, 66, 47], [104, 76, 116, 89], [101, 87, 103, 89], [117, 82, 117, 84], [39, 62, 47, 66], [81, 62, 88, 66], [88, 56, 91, 61],
-  [40, 95, 61, 97], [57, 98, 61, 102], [33, 95, 40, 97], [33, 87, 35, 95], [67, 90, 71, 94],
+  [40, 95, 61, 97], [58, 99, 61, 103], [33, 95, 40, 97], [33, 87, 35, 95], [67, 89, 71, 91],
   [67, 84, 79, 86], [67, 100, 99, 102], [29, 45, 47, 48], [48, 40, 61, 42], [20, 73, 24, 76],
   [20, 75, 40, 76], [39, 67, 41, 76], [67, 45, 99, 47], [91, 39, 93, 44], [40, 49, 42, 61],
   [42, 67, 43, 81],
@@ -194,6 +199,19 @@ export function generate() {
   const rand = mulberry32(42)
   const doors: DoorSlot[] = []
   const coins: Vec3[] = []
+  const lights: Strand[] = []
+  // Tramo de guirnalda partido en trozos iguales, cada uno con su comba
+  const strand = (ax: number, ay: number, az: number, bx: number, by: number, bz: number, sag: number, parts = 1) => {
+    for (let i = 0; i < parts; i++) {
+      const t0 = i / parts
+      const t1 = (i + 1) / parts
+      lights.push([
+        ax + (bx - ax) * t0, ay + (by - ay) * t0, az + (bz - az) * t0,
+        ax + (bx - ax) * t1, ay + (by - ay) * t1, az + (bz - az) * t1,
+        sag,
+      ])
+    }
+  }
 
   const get = (x: number, y: number, z: number) =>
     x >= 0 && y >= 0 && z >= 0 && x < W && y < H && z < D ? blocks[at(x, y, z)] : B.AIR
@@ -269,12 +287,14 @@ export function generate() {
     }
   }
 
-  // Hueco de una puerta: celdas invisibles, fondo iluminado, marco irrompible y su número
+  // Hueco de una puerta: celdas invisibles, fondo iluminado y marco irrompible. El pórtico y el medallón
+  // con el número son modelos que se montan sobre la fachada
   const door = (
     day: number, style: DoorStyle, x: number, y: number, z: number, nx: number, nz: number,
-    { sign = 'plaque' as SignKind, size = 0, frame = B.FRAME as number } = {}
+    opts: { frame?: number; w?: number; h?: number; paint?: number; badge?: number } = {}
   ) => {
-    const { w, h } = DOOR_STYLES[style]
+    const def = DOOR_STYLES[style]
+    const { frame = B.FRAME, w = def.w, h = def.h, paint = def.paint } = opts
     const rx = nz
     const rz = -nx
     for (let k = -1; k <= w; k++) {
@@ -290,32 +310,11 @@ export function generate() {
     }
     const cx = x + 0.5 + (rx * (w - 1)) / 2
     const cz = z + 0.5 + (rz * (w - 1)) / 2
-    const signs: DoorSign[] = []
-    if (sign === 'lantern') {
-      // Un brazo sale del marco y de él cuelga un farolillo con el número en sus cuatro caras
-      const ax = x + rx * w + nx
-      const az = z + rz * w + nz
-      const s = 0.42
-      set(ax, y + h, az, frame)
-      for (const [fx, fz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        signs.push({
-          c: [ax + 0.5 + fx * s, y + h - s - 0.02, az + 0.5 + fz * s],
-          u: [fz * s, 0, -fx * s],
-          v: [0, s, 0],
-          stencil: false,
-        })
-      }
-    } else {
-      const big = sign === 'big'
-      const s = size || (big ? 1.1 : 0.46)
-      const base = y + h + (big ? 1.1 : 0.04)
-      signs.push({ c: [cx + nx * 0.53, base + s, cz + nz * 0.53], u: [rx * s, 0, rz * s], v: [0, s, 0], stencil: big })
-    }
-    if (sign === 'mat') {
-      const s = 0.62
-      signs.push({ c: [cx + nx * 1.2, y + 0.03, cz + nz * 1.2], u: [rx * s, 0, rz * s], v: [-nx * s, 0, -nz * s], stencil: false })
-    }
-    doors.push({ day, style, w, h, x, y, z, nx, nz, angle: Math.atan2(nx, nz), cx, cz, signs })
+    const badge = opts.badge ?? (w <= 2 ? 1 : w === 3 ? 1.2 : 1.4)
+    // Medallón medio bloque por delante de la fachada, apoyado en el dintel
+    const by = y + h + 0.2 + badge
+    const sign: DoorSign = { c: [cx + nx, by, cz + nz], u: [rx * badge, 0, rz * badge], v: [0, badge, 0] }
+    doors.push({ day, style, w, h, leaves: def.leaves, frame, paint, badge, x, y, z, nx, nz, angle: Math.atan2(nx, nz), cx, cz, signs: [sign] })
   }
   const lamp = (x: number, z: number, y = G) => {
     fill(x, y, z, x, y + 2, z, B.STEEL_LIGHT)
@@ -348,11 +347,26 @@ export function generate() {
   fill(C - 5, G, C - 5, C + 5, 13, C + 5, B.STEEL)
   fill(C - 4, G, C - 4, C + 4, 12, C + 4, B.AIR)
   fill(C - 5, 13, C - 5, C + 5, 13, C + 5, B.STEEL_LIGHT)
-  for (const c of [C - 5, C + 5]) for (const e of [C - 5, C + 5]) fill(c, G, e, c, 12, e, B.STEEL_DARK)
-  door(12, 'gate', C - 1, G, C + 5, 0, 1, { size: 1, frame: B.FRAME_GOLD })
-  door(2, 'vault', C, G, C - 5, 0, -1, { size: 0.9 })
-  door(5, 'panel', C + 5, G, C, 1, 0, { sign: 'lantern' })
-  door(15, 'porthole', C - 5, G, C, -1, 0, { sign: 'lantern' })
+  ring(C - 5, C - 5, C + 5, C + 5, G, B.STEEL_DARK)
+  ring(C - 5, C - 5, C + 5, C + 5, 13, B.GOLD)
+  for (const c of [C - 5, C + 5]) {
+    for (const e of [C - 5, C + 5]) {
+      fill(c, G, e, c, 12, e, B.STEEL_DARK)
+      set(c, 14, e, B.GLOW)
+    }
+  }
+  // Ventanales encendidos a los lados de cada puerta
+  for (const o of [-4, -3, 3, 4]) {
+    for (const [x, z] of [[C + o, C - 5], [C + o, C + 5], [C - 5, C + o], [C + 5, C + o]]) {
+      fill(x, 10, z, x, 11, z, B.WINDOW)
+      set(x, 9, z, B.STEEL_DARK)
+      set(x, 12, z, B.STEEL_DARK)
+    }
+  }
+  door(12, 'gate', C - 1, G, C + 5, 0, 1, { frame: B.FRAME_GOLD, paint: 0x9c2a2a })
+  door(2, 'vault', C + 1, G, C - 5, 0, -1)
+  door(5, 'panel', C + 5, G, C + 1, 1, 0, { w: 3, paint: 0x2f8a55, frame: B.FRAME_GOLD })
+  door(15, 'porthole', C - 5, G, C - 1, -1, 0, { w: 3 })
   fill(C - 3, 14, C - 3, C + 3, 26, C + 3, B.PIPE)
   for (const y of [16, 20, 24]) ring(C - 3, C - 3, C + 3, C + 3, y, B.PIPE_BLUE)
   fill(C - 5, 27, C - 5, C + 5, 27, C + 5, B.STEEL_LIGHT)
@@ -416,15 +430,44 @@ export function generate() {
   }
   fill(35, 13, 81, 35, 13, 95, B.SNOW)
   fill(49, 13, 81, 49, 13, 95, B.SNOW)
-  for (let x = 37; x <= 47; x += 2) set(x, 13, 95, [B.RED, B.TEAL, B.GOLD, B.PINK][(x >> 1) % 4])
-  for (const x of [38, 39, 45, 46]) set(x, 10, 94, B.GLOW)
-  for (const z of [86, 90]) for (const x of [36, 48]) set(x, 10, z, B.GLOW)
-  set(42, 15, 94, B.GLOW)
-  set(42, 17, 94, B.PINK)
+  // Gominolas en el borde del tejado, apartadas de los medallones de las puertas
+  for (let x = 37; x <= 47; x += 2) {
+    if (Math.abs(x - 42) < 3) continue
+    set(x, 13, 95, [B.RED, B.TEAL, B.GOLD, B.PINK][(x >> 1) % 4])
+    set(x, 13, 81, [B.PINK, B.GOLD, B.TEAL, B.RED][(x >> 1) % 4])
+  }
+  // Esquinas de bastón de caramelo, glaseado bajo el tejado y botones de gominola
+  for (const x of [36, 48]) for (const z of [82, 94]) fill(x, G, z, x, 12, z, B.CANDY)
+  ring(36, 82, 48, 94, 12, B.CREAM)
+  for (let i = 37; i <= 47; i++) {
+    if (i % 2) continue
+    for (const z of [82, 94]) set(i, 11, z, B.PINK)
+  }
+  for (let z = 83; z <= 93; z++) {
+    if (z % 2) continue
+    for (const x of [36, 48]) set(x, 11, z, B.PINK)
+  }
+  // Ventanas con alféizar de glaseado
+  for (const z of [82, 94]) {
+    for (const x0 of [37, 46]) {
+      fill(x0, 9, z, x0 + 1, 10, z, B.WINDOW)
+      fill(x0, G, z, x0 + 1, G, z, B.CREAM)
+    }
+  }
+  for (const z of [85, 86, 89, 90]) {
+    for (const x of [36, 48]) {
+      fill(x, 9, z, x, 10, z, B.WINDOW)
+      set(x, G, z, B.CREAM)
+    }
+  }
+  for (let z = 82; z <= 94; z += 2) set(42, 21, z, [B.RED, B.TEAL, B.GOLD, B.PINK, B.GREEN][(z >> 1) % 5])
+  set(42, 16, 94, B.GLOW)
+  set(42, 16, 82, B.GLOW)
+  set(42, 18, 94, B.PINK)
   fill(45, 15, 86, 46, 19, 87, B.BRICK)
   fill(45, 20, 86, 46, 20, 87, B.SNOW)
-  door(7, 'barn', 41, G, 94, 0, 1, { size: 0.9, frame: B.FRAME_CANDY })
-  door(4, 'candy', 42, G, 82, 0, -1, { sign: 'mat', frame: B.FRAME_CANDY })
+  door(7, 'barn', 41, G, 94, 0, 1, { frame: B.FRAME_CANDY, paint: 0xd8323e })
+  door(4, 'candy', 43, G, 82, 0, -1, { w: 3, frame: B.FRAME_CANDY })
   // Piruletas en el jardín
   for (const [x, z, t] of [[37, 99, B.PINK], [47, 99, B.TEAL], [34, 92, B.RED]]) {
     fill(x, G, z, x, G + 2, z, B.CANDY)
@@ -447,24 +490,51 @@ export function generate() {
   fill(79, 16, 79, 91, 17, 91, B.CREAM)
   fill(84, 16, 79, 86, 17, 91, B.RED)
   fill(79, 16, 84, 91, 17, 86, B.RED)
-  for (const x of [82, 88]) fill(x, 18, 85, x + (x < 85 ? 1 : -1), 19, 85, B.RED)
-  door(19, 'tall', 80, G, 85, -1, 0, { sign: 'big', frame: B.FRAME_GOLD })
+  // Lazo con dos lazadas a los lados de Ibai
+  for (const s of [-1, 1]) {
+    for (let i = 2; i <= 5; i++) {
+      for (let y = 18; y <= 21; y++) {
+        const edge = i === 2 || i === 5 || y === 18 || y === 21
+        if (edge && !((i === 2 || i === 5) && (y === 18 || y === 21))) fill(85 + s * i, y, 84, 85 + s * i, y, 86, B.RED)
+      }
+    }
+  }
+  door(19, 'tall', 80, G, 84, -1, 0, { w: 3, frame: B.FRAME_GOLD, paint: 0x9c2a2a })
   coin(82, 18, 82)
   coin(88, 18, 88)
 
-  // Puestos del mercadillo con toldo
-  fill(52, G, 98, 56, 10, 102, B.WOOD)
-  for (let z = 97; z <= 103; z++) fill(52, 11, z, 58, 11, z, z % 2 ? B.CANDY : B.CREAM)
-  for (const z of [97, 103]) fill(58, G, z, 58, 10, z, B.WOOD)
-  set(57, G, 102, B.GIFT)
-  set(54, 10, 98, B.GLOW)
-  door(1, 'panel', 56, G, 100, 1, 0, { sign: 'lantern', frame: B.FRAME_WOOD })
-  fill(72, G, 90, 76, 10, 94, B.PURPLE)
-  for (let z = 89; z <= 95; z++) fill(70, 11, z, 76, 11, z, z % 2 ? B.GREEN : B.CREAM)
-  for (const z of [89, 95]) fill(70, G, z, 70, 10, z, B.GOLD)
-  set(71, G, 90, B.GIFT)
-  set(74, 10, 94, B.GLOW)
-  door(6, 'candy', 72, G, 92, -1, 0, { sign: 'lantern', frame: B.FRAME_CANDY })
+  // Casetas del mercadillo: la puerta en el piñón y un mostrador con toldo a un lado
+  const chalet = (x0: number, z0: number, x1: number, z1: number, east: boolean, wall: number, post: number, roof: number, stripe: number) => {
+    fill(x0, G, z0, x1, 11, z1, wall)
+    fill(x0 + 1, G, z0 + 1, x1 - 1, 11, z1 - 1, B.AIR)
+    fill(x0 + 1, 7, z0 + 1, x1 - 1, 7, z1 - 1, B.WOOD)
+    for (const x of [x0, x1]) for (const z of [z0, z1]) fill(x, G, z, x, 11, z, post)
+    ring(x0, z0, x1, z1, 11, post)
+    for (let i = 0; z0 - 1 + i <= z1 + 1 - i; i++) {
+      const y = 12 + i
+      const za = z0 - 1 + i
+      const zb = z1 + 1 - i
+      fill(x0, y, za, x1, y, zb, roof)
+      if (zb - za >= 2) for (const x of [x0, x1]) fill(x, y, za + 1, x, y, zb - 1, wall)
+    }
+    const back = east ? x0 : x1
+    const cz = Math.floor((z0 + z1) / 2)
+    set(back, 13, cz, B.WINDOW)
+    // Mostrador al norte con toldo de rayas, golosinas y un farol dentro
+    fill(x0 + 1, 9, z0, x1 - 1, 10, z0, B.AIR)
+    for (let x = x0 + 1; x <= x1 - 1; x++) {
+      fill(x, 11, z0 - 2, x, 11, z0 - 1, x % 2 ? stripe : B.CREAM)
+      set(x, G, z0 + 1, [B.GIFT, B.PINK, B.CHOC_LIGHT, B.TEAL, B.GOLD][(x * 3) % 5])
+    }
+    set(x0 + 1, 10, z0 + 2, B.GLOW)
+    set(x1 - 1, 10, z0 + 2, B.GLOW)
+  }
+  chalet(52, 98, 57, 104, true, B.WOOD, B.TIMBER, B.ROOF_RED, B.RED)
+  door(1, 'panel', 57, G, 102, 1, 0, { w: 3, frame: B.FRAME_WOOD, paint: 0x2f8a55 })
+  set(58, G, 104, B.GIFT)
+  chalet(72, 87, 77, 93, false, B.PURPLE, B.GOLD, B.ROOF_BLUE, B.GREEN)
+  door(6, 'candy', 72, G, 89, -1, 0, { w: 3, frame: B.FRAME_CANDY })
+  set(71, G, 86, B.GIFT)
 
   // Nave de empaquetado: tejado a dos aguas, chimeneas y una caseta en la azotea
   fill(16, G, 56, 38, 14, 72, B.STEEL)
@@ -474,15 +544,32 @@ export function generate() {
     fill(16, 15 + i, 56 + i * 2, 38, 15 + i, 72 - i * 2, B.STEEL_LIGHT)
     for (let x = 16; x <= 38; x += 4) fill(x, 15 + i, 56 + i * 2, x, 15 + i, 72 - i * 2, B.PIPE_BLUE)
   }
-  for (let x = 19; x <= 35; x += 4) for (const z of [56, 72]) set(x, 13, z, B.GLOW)
-  for (let z = 59; z <= 69; z += 5) set(16, 13, z, B.GLOW)
-  for (const z of [61, 67]) fill(38, G, z, 38, 11, z, z === 61 ? B.GOLD : B.COAL)
-  door(21, 'shutter', 38, G, 65, 1, 0, { sign: 'big' })
-  door(9, 'porthole', 22, G, 72, 0, 1, { sign: 'lantern' })
-  fill(24, 18, 62, 28, 20, 66, B.BRICK)
-  fill(23, 21, 61, 29, 21, 67, B.ROOF_RED)
-  fill(25, 22, 63, 27, 22, 65, B.ROOF_RED)
-  door(17, 'panel', 28, 18, 64, 1, 0, { sign: 'mat', frame: B.FRAME_STONE })
+  // Pilastras oscuras, zócalo y ventanales encendidos
+  ring(16, 56, 38, 72, G, B.STEEL_DARK)
+  ring(16, 56, 38, 72, 14, B.STEEL_DARK)
+  for (let x = 18; x <= 36; x += 4) for (const z of [56, 72]) fill(x, G, z, x, 14, z, B.STEEL_DARK)
+  for (let z = 58; z <= 70; z += 4) for (const x of [16, 38]) fill(x, G, z, x, 14, z, B.STEEL_DARK)
+  for (let x = 19; x <= 35; x += 4) {
+    for (const z of [56, 72]) {
+      if (z === 72 && x === 23) continue
+      fill(x, 12, z, x + 1, 13, z, B.WINDOW)
+    }
+  }
+  for (let z = 59; z <= 67; z += 4) fill(16, 12, z, 16, 13, z + 1, B.WINDOW)
+  for (const z of [60, 68]) fill(38, G, z, 38, 13, z, z === 60 ? B.GOLD : B.COAL)
+  door(21, 'shutter', 38, G, 66, 1, 0, { paint: 0xd8572a, frame: B.FRAME_GOLD })
+  door(9, 'porthole', 22, G, 72, 0, 1, { w: 3 })
+  // Caseta de la azotea con tejado a dos aguas y la puerta en el piñón
+  fill(23, 18, 61, 28, 21, 67, B.BRICK)
+  fill(24, 18, 62, 27, 21, 66, B.AIR)
+  for (const x of [23, 28]) for (const z of [61, 67]) fill(x, 18, z, x, 21, z, B.STONE)
+  for (let i = 0; 60 + i <= 68 - i; i++) {
+    fill(23, 22 + i, 60 + i, 28, 22 + i, 68 - i, B.ROOF_RED)
+    if (68 - i - (60 + i) >= 2) for (const x of [23, 28]) fill(x, 22 + i, 61 + i, x, 22 + i, 67 - i, B.BRICK)
+  }
+  set(23, 23, 64, B.WINDOW)
+  for (const z of [62, 66]) fill(25, 19, z === 62 ? 61 : 67, 26, 20, z === 62 ? 61 : 67, B.WINDOW)
+  door(17, 'panel', 28, 18, 65, 1, 0, { w: 3, frame: B.FRAME_STONE, paint: 0x5b2fa0 })
   for (let i = 0; i <= 7; i++) fill(37 - i, G, 54, 37 - i, G + i, 55, B.STEEL_DARK)
   fill(19, 16, 59, 20, 23, 60, B.PIPE)
   fill(19, 21, 59, 20, 21, 60, B.PIPE_BLUE)
@@ -502,74 +589,118 @@ export function generate() {
     cyl(x, z, 4, G, top, B.VAT)
     for (let y = G + 3; y < top; y += 4) cyl(x, z, 4, y, y, band)
   }
+  // Cada silo luce lo que guarda: manchas de vaca, chorretones de cacao y hojas de fresa
+  const shell = (x: number, z: number, y0: number, y1: number, paint: (x: number, y: number, z: number) => number) => {
+    for (let y = y0; y <= y1; y++) {
+      for (let dz = -4; dz <= 4; dz++) {
+        for (let dx = -4; dx <= 4; dx++) {
+          const d = Math.hypot(dx, dz)
+          if (d > 4.5 || d <= 3.4) continue
+          const t = paint(x + dx, y, z + dz)
+          if (t) set(x + dx, y, z + dz, t)
+        }
+      }
+    }
+  }
   silo(96, 58, 19, B.CREAM)
+  shell(96, 58, G, 19, (x, y, z) => (get(x, y, z) === B.VAT && hash(x >> 1, y >> 1, z >> 1) < 22 ? B.COAL : 0))
+  cyl(96, 58, 3, 20, 20, B.VAT)
+  cyl(96, 58, 2, 21, 21, B.VAT)
+  set(96, 22, 58, B.GOLD)
   silo(106, 66, 23, B.CHOC_LIGHT)
-  cyl(106, 66, 3, 24, 24, B.VAT)
+  shell(106, 66, 18, 23, (x, y, z) => (y >= 23 - (hash(x, 0, z) % 5) ? B.CHOC : 0))
+  cyl(106, 66, 3, 24, 24, B.CHOC)
   cyl(106, 66, 2, 25, 25, B.VAT)
   set(106, 26, 66, B.GLOW)
   silo(96, 74, 17, B.PINK)
-  cyl(96, 74, 3, 18, 18, B.VAT)
-  set(96, 19, 74, B.TEAL)
+  shell(96, 74, G, 16, (x, y, z) => (get(x, y, z) === B.VAT && hash(x, y, z) < 9 ? B.GOLD : 0))
+  cyl(96, 74, 4, 17, 17, B.RED)
+  cyl(96, 74, 3, 18, 18, B.GREEN)
+  for (const [dx, dz] of [[-4, 0], [4, 0], [0, -4], [0, 4], [-3, -3], [3, 3], [-3, 3], [3, -3]]) set(96 + dx, 18, 74 + dz, B.GREEN)
+  fill(96, 19, 74, 96, 20, 74, B.GREEN)
+  set(96, 21, 74, B.TEAL)
   fill(94, 13, 63, 97, 13, 69, B.STEEL_LIGHT)
   fill(98, 13, 65, 101, 13, 67, B.STEEL_LIGHT)
   for (const z of [63, 69]) set(94, 14, z, B.PIPE_BLUE)
   for (let i = 0; i <= 4; i++) fill(89 + i, G, 65, 89 + i, G + i, 67, B.STEEL_DARK)
-  door(11, 'vault', 92, G, 57, -1, 0, { sign: 'big' })
-  door(22, 'porthole', 102, 14, 66, -1, 0)
+  door(11, 'vault', 92, G, 57, -1, 0, { frame: B.FRAME_GOLD })
+  door(22, 'porthole', 102, 14, 65, -1, 0, { w: 3 })
   // Tubería transitable del silo a la torre
   for (let x = 68; x <= 95; x++) set(x, 19, 62, x % 4 === 2 ? B.PIPE_BLUE : B.PIPE)
   fill(80, G, 61, 80, 18, 61, B.STEEL_LIGHT)
   set(100, 7, 54, B.BOUNCE)
   coin(74, 20, 62)
   coin(84, 20, 62)
-  coin(96, 20, 58)
+  coin(96, 23, 58)
   coin(96, 14, 66)
   coin(106, 27, 66)
 
   // Tren de juguete: locomotora y dos vagones, cada uno con su puerta
-  for (let x = 72; x <= 102; x++) {
+  for (let x = 72; x <= 104; x++) {
     set(x, 7, 97, B.STEEL_LIGHT)
     set(x, 7, 99, B.STEEL_LIGHT)
     set(x, 7, 98, x % 2 ? B.WOOD : B.CHOC)
   }
+  // Vagones con chasis, ventanillas, franja dorada y techo que no tapa el medallón de la puerta
   const wagon = (x0: number, x1: number, body: number, roof: number) => {
-    fill(x0, G, 97, x1, 11, 99, body)
-    fill(x0, 12, 96, x1, 12, 100, roof)
-    for (const x of [x0 + 1, x1 - 1]) for (const z of [97, 99]) set(x, 10, z, B.GLOW)
+    fill(x0, G, 97, x1, 12, 99, body)
+    fill(x0, G, 97, x1, G, 99, B.COAL)
+    for (const z of [97, 99]) fill(x0, 12, z, x1, 12, z, B.GOLD)
+    fill(x0, 13, 96, x1, 13, 99, roof)
+    fill(x0 + 1, 14, 97, x1 - 1, 14, 98, roof)
+    for (const x of [x0 + 1, x1 - 1]) {
+      fill(x, 10, 97, x, 11, 97, B.WINDOW)
+      fill(x, 10, 99, x, 11, 99, B.WINDOW)
+    }
+    for (let x = x0 + 2; x <= x1 - 2; x += 2) fill(x, 10, 97, x, 11, 97, B.WINDOW)
     set(x1 + 1, G, 98, B.STEEL_DARK)
   }
-  wagon(76, 82, B.PURPLE, B.GOLD)
-  set(78, 13, 98, B.GIFT)
-  fill(80, 13, 97, 81, 13, 98, B.CREAM)
-  set(80, 14, 98, B.RED)
-  wagon(84, 90, B.GREEN, B.CREAM)
-  fill(92, G, 97, 94, 13, 99, B.RED)
-  fill(91, 14, 96, 95, 14, 100, B.COAL)
-  fill(95, G, 97, 98, 11, 99, B.RED)
-  fill(95, 12, 98, 98, 12, 98, B.RED)
-  for (const z of [97, 99]) fill(96, G, z, 96, 11, z, B.GOLD)
-  set(96, 12, 98, B.GOLD)
-  fill(97, 13, 98, 97, 15, 98, B.COAL)
-  set(97, 16, 98, B.GOLD)
-  for (const [x, y] of [[97, 18], [98, 20], [99, 22], [100, 23]]) set(x, y, 98, B.SNOW)
-  fill(99, G, 97, 99, G, 99, B.STEEL)
-  set(99, 10, 98, B.GLOW)
-  set(93, 12, 99, B.GLOW)
-  door(10, 'panel', 79, G, 99, 0, 1, { frame: B.FRAME_GOLD })
+  wagon(75, 82, B.PURPLE, B.GOLD)
+  set(78, 15, 98, B.GIFT)
+  fill(80, 15, 97, 81, 15, 98, B.CREAM)
+  set(80, 16, 98, B.RED)
+  wagon(84, 91, B.GREEN, B.CREAM)
+  // Locomotora: cabina, caldera con anillas, chimenea, faro y quitanieves
+  fill(93, G, 97, 96, 13, 99, B.RED)
+  fill(93, G, 97, 96, G, 99, B.COAL)
+  fill(92, 14, 96, 97, 14, 99, B.COAL)
+  fill(93, 15, 97, 96, 15, 98, B.COAL)
+  for (const z of [97, 99]) fill(93, 12, z, 96, 12, z, B.GOLD)
+  fill(97, G, 97, 101, 11, 99, B.RED)
+  fill(97, G, 97, 101, G, 99, B.COAL)
+  fill(97, 12, 98, 101, 12, 98, B.RED)
+  for (const x of [98, 100]) {
+    for (const z of [97, 99]) fill(x, G + 1, z, x, 11, z, B.GOLD)
+    set(x, 12, 98, B.GOLD)
+  }
+  set(98, 13, 98, B.GOLD)
+  fill(100, 13, 98, 100, 15, 98, B.COAL)
+  set(100, 16, 98, B.GOLD)
+  for (const [x, y] of [[100, 18], [101, 20], [102, 22], [103, 23]]) set(x, y, 98, B.SNOW)
+  fill(102, G, 97, 102, 11, 99, B.STEEL)
+  set(102, 10, 98, B.GLOW)
+  fill(103, G, 97, 103, G, 99, B.STEEL_DARK)
+  for (const z of [97, 99]) fill(94, 10, z, 95, 11, z, B.WINDOW)
+  door(10, 'panel', 78, G, 99, 0, 1, { frame: B.FRAME_GOLD, paint: 0x2456b8 })
   door(20, 'candy', 87, G, 99, 0, 1, { frame: B.FRAME_CANDY })
-  door(16, 'porthole', 93, G, 99, 0, 1, { frame: B.FRAME_GOLD })
-  coin(87, 13, 98)
-  coin(93, 15, 98)
+  door(16, 'porthole', 94, G, 99, 0, 1, { frame: B.FRAME_GOLD, paint: 0x2f3a52 })
+  coin(87, 15, 98)
+  coin(95, 16, 98)
 
   // Torre del reloj: mirador a media altura y campanario
   fill(28, G, 38, 34, 27, 44, B.BRICK)
   for (const x of [28, 34]) for (const z of [38, 44]) fill(x, G, z, x, 27, z, B.STONE)
   for (const y of [12, 22, 27]) ring(28, 38, 34, 44, y, B.STONE)
   for (const [x, z, ux, uz] of [[31, 44, 1, 0], [31, 38, 1, 0], [28, 41, 0, 1], [34, 41, 0, 1]]) {
-    for (let i = -1; i <= 1; i++) fill(x + ux * i, 23, z + uz * i, x + ux * i, 25, z + uz * i, B.CREAM)
-    set(x, 24, z, B.GOLD)
-    set(x, 25, z, B.COAL)
-    set(x + ux, 24, z + uz, B.COAL)
+    for (let i = -1; i <= 1; i++) fill(x + ux * i, 24, z + uz * i, x + ux * i, 26, z + uz * i, B.CREAM)
+    set(x, 25, z, B.GOLD)
+    set(x, 26, z, B.COAL)
+    set(x + ux, 25, z + uz, B.COAL)
+    // Ventanas altas encendidas en el fuste, salvo donde sale el mirador
+    if (x === 34) continue
+    fill(x, 15, z, x, 18, z, B.WINDOW)
+    set(x, 14, z, B.STONE)
+    set(x, 19, z, B.STONE)
   }
   fill(27, 28, 37, 35, 28, 45, B.STONE)
   for (const x of [28, 34]) for (const z of [38, 44]) fill(x, 29, z, x, 31, z, B.STONE)
@@ -577,18 +708,19 @@ export function generate() {
   set(31, 29, 41, B.GLOW)
   pyramid(27, 37, 35, 45, 32, B.ROOF_BLUE)
   set(31, 37, 41, B.GOLD)
-  fill(35, 17, 37, 38, 17, 45, B.STONE)
-  for (const z of [37, 45]) fill(35, 18, z, 38, 18, z, B.WOOD)
-  for (const z of [38, 39, 43, 44]) set(38, 18, z, B.WOOD)
-  for (const z of [37, 41, 45]) set(35, 16, z, B.STONE)
+  fill(35, 16, 37, 38, 16, 45, B.STONE)
+  for (const z of [37, 45]) fill(35, 17, z, 38, 17, z, B.WOOD)
+  for (const z of [38, 39, 43, 44]) set(38, 17, z, B.WOOD)
+  for (const z of [37, 45]) set(38, 18, z, B.GLOW)
+  for (const z of [37, 41, 45]) set(35, 15, z, B.STONE)
   for (let i = 0; i <= 8; i++) {
     fill(47 - i, Math.max(G, G + i - 1), 40, 47 - i, G + i, 42, B.STONE)
     if (i % 3 === 0 && i) fill(47 - i, G, 41, 47 - i, G + i, 41, B.STONE)
   }
-  door(23, 'tall', 31, G, 44, 0, 1, { sign: 'lantern', frame: B.FRAME_STONE })
-  door(18, 'tall', 34, 18, 41, 1, 0, { frame: B.FRAME_STONE })
+  door(23, 'tall', 30, G, 44, 0, 1, { w: 3, frame: B.FRAME_STONE })
+  door(18, 'tall', 34, 17, 42, 1, 0, { w: 3, frame: B.FRAME_STONE, paint: 0x2456b8 })
   set(27, G + 3, 46, B.GLOW)
-  coin(36, 18, 38)
+  coin(36, 17, 38)
   coin(31, 38, 41)
 
   // Castillo del Rey Carbón en lo alto de la colina
@@ -604,14 +736,18 @@ export function generate() {
     set(x, top + 3, z, B.GOLD)
     for (const y of [16, 20]) set(x, y, z + (z === 30 ? 2 : -2), B.GLOW)
   }
-  for (const x of [57, 60, 67, 70]) fill(x, 16, 30, x, 17, 30, B.GLOW)
-  for (const x of [61, 66]) {
-    fill(x, 15, 30, x, 19, 30, B.PURPLE)
-    set(x, 20, 30, B.GOLD)
+  // Zócalo de carbón, almenas con piedra clara y estandartes junto a la gran puerta
+  fill(54, K, 30, 73, K, 30, B.COAL)
+  for (let x = 54; x <= 73; x += 2) set(x, 22, 30, B.STONE)
+  for (const x of [57, 70]) fill(x, 16, 30, x, 18, 30, B.WINDOW)
+  for (const x of [59, 68]) {
+    fill(x, 14, 30, x, 20, 30, B.PURPLE)
+    set(x, 21, 30, B.GOLD)
+    set(x, 17, 30, B.GOLD)
   }
-  door(24, 'gate', 63, K, 30, 0, 1, { size: 1.2, frame: B.FRAME_GOLD })
-  fill(68, 22, 15, 70, 25, 17, B.AIR)
-  door(13, 'tall', 71, 22, 16, -1, 0, { sign: 'mat', frame: B.FRAME_STONE })
+  door(24, 'gate', 62, K, 30, 0, 1, { w: 4, h: 5, badge: 1.6, frame: B.FRAME_GOLD, paint: 0x4a2c5e })
+  fill(68, 22, 14, 70, 26, 18, B.AIR)
+  door(13, 'tall', 71, 22, 15, -1, 0, { w: 3, frame: B.FRAME_STONE, paint: 0x3d4a66 })
   for (let i = 0; i <= 8; i++) fill(52, K, 27 - i, 53, K + i, 27 - i, B.STONE)
   fill(54, 22, 18, 54, 22, 20, B.AIR)
   // La corona, en la azotea
@@ -640,7 +776,7 @@ export function generate() {
   })
   set(92, 28, 36, B.GOLD)
   set(92, 29, 36, B.GLOW)
-  door(8, 'panel', 92, G, 38, 0, 1, { frame: B.FRAME_WOOD })
+  door(8, 'panel', 91, G, 38, 0, 1, { w: 3, frame: B.FRAME_WOOD, paint: 0x2f8a55 })
   set(89, G, 40, B.GIFT)
   fill(95, G, 40, 96, G, 41, B.CREAM)
   set(95, G + 1, 40, B.RED)
@@ -649,8 +785,14 @@ export function generate() {
 
   // Iglú con túnel de entrada
   dome(108, G, 46, 5, (x, y, z) => (hash(x, y, z) < 30 ? B.SNOW : B.ICE))
-  fill(100, G, 45, 103, 10, 47, B.SNOW)
-  door(14, 'panel', 100, G, 46, -1, 0, { frame: B.FRAME_STONE })
+  fill(99, G, 44, 103, 11, 48, B.SNOW)
+  for (let x = 100; x <= 103; x++) {
+    set(x, 11, 44, B.AIR)
+    set(x, 11, 48, B.AIR)
+    set(x, 12, 46, B.ICE)
+  }
+  for (const [x, z] of [[108, 42], [108, 50], [112, 46]]) fill(x, 10, z, x, 11, z, B.TEAL)
+  door(14, 'panel', 99, G, 45, -1, 0, { w: 3, frame: B.FRAME_STONE, paint: 0x2f6fb8 })
   set(108, 14, 46, B.TEAL)
   coin(108, 15, 46)
 
@@ -658,18 +800,24 @@ export function generate() {
   dome(23, G, 88, 6, (x, y, z) =>
     x === 23 || z === 88 || y === G ? B.STEEL_LIGHT : hash(x, y, z) < 12 ? B.GLOW : B.GLASS
   )
-  fill(28, G, 86, 31, 11, 90, B.STEEL_LIGHT)
-  door(3, 'tall', 31, G, 88, 1, 0)
+  // Vestíbulo con frontón de cristal
+  fill(27, G, 85, 31, 13, 91, B.STEEL_LIGHT)
+  for (const z of [85, 91]) fill(31, G, z, 31, 13, z, B.STEEL)
+  for (let i = 0; 85 + i <= 91 - i; i++) {
+    fill(27, 14 + i, 85 + i, 31, 14 + i, 91 - i, B.GLASS)
+    for (const z of [85 + i, 91 - i]) fill(27, 14 + i, z, 31, 14 + i, z, B.STEEL_LIGHT)
+  }
+  door(3, 'tall', 31, G, 89, 1, 0, { w: 3, frame: B.FRAME_STONE, paint: 0x2f8a55 })
   set(23, 15, 88, B.GOLD)
-  for (const z of [84, 92]) {
-    fill(32, G, z, 33, G, z, B.GREEN)
-    set(32, G + 1, z, B.RED)
+  for (const z of [83, 84, 92, 93]) {
+    fill(32, G, z, 34, G, z, B.GREEN)
+    set(32 + (z % 3), G + 1, z, [B.RED, B.PINK, B.GOLD][z % 3])
   }
 
   // Abetos, farolas y muñecos de nieve
-  const firs = [[50, 106], [78, 110], [12, 78], [30, 104], [36, 21], [112, 60], [84, 50], [18, 46], [40, 28], [86, 20], [52, 76], [76, 76], [104, 100], [24, 30]]
+  const firs = [[49, 107], [78, 110], [12, 78], [30, 104], [36, 21], [112, 60], [84, 50], [18, 46], [40, 28], [86, 20], [52, 76], [76, 76], [104, 100], [24, 30]]
   firs.forEach(([x, z], k) => fir(x, z, k % 3 === 0))
-  for (const [x, z] of [[60, 84], [68, 96], [60, 104], [69, 105], [50, 60], [78, 68], [60, 44], [68, 44], [44, 94], [78, 88], [36, 62], [86, 60], [96, 44], [44, 52]]) {
+  for (const [x, z] of [[60, 84], [68, 84], [68, 96], [60, 104], [69, 105], [50, 60], [78, 68], [60, 44], [68, 44], [44, 94], [78, 88], [36, 62], [86, 60], [96, 44], [44, 52]]) {
     if (get(x, G, z) === B.AIR && get(x, G - 1, z)) lamp(x, z)
   }
   for (const [x, z] of [[56, 108], [100, 80], [22, 52]]) {
@@ -758,6 +906,14 @@ export function generate() {
     }
     put(1, y, d - 3, B.WOOD)
     if (gift) put(w - 2, y, 1, B.GIFT)
+    // Bombillas bajo los dos aleros
+    const point = (u: number, v: number): [number, number] =>
+      facing === 's' ? [x0 + u, z1 + 1 - v] : facing === 'n' ? [x0 + u, z0 + v] : facing === 'e' ? [x1 + 1 - v, z0 + u] : [x0 + v, z0 + u]
+    for (const u of [-0.5, w + 0.5]) {
+      const [ax, az] = point(u, -1)
+      const [bx, bz] = point(u, d + 1)
+      strand(ax, top + 0.96, az, bx, top + 0.96, bz, 0.3, 2)
+    }
   }
   const pine = (x: number, z: number, big = false) => {
     const y = ground(x, z)
@@ -835,6 +991,7 @@ export function generate() {
     ibai: [85.5, 17.2, 85.5] as Vec3,
     dragon: [C + 0.5, 9.4, C + 0.5] as Vec3,
     crown: [64.5, 22, 23.5] as Vec3,
+    yeti: [110.6, G, 47.5] as Vec3,
   }
 
   // Reliquias escondidas: cada una da un punto de nivel
@@ -845,72 +1002,60 @@ export function generate() {
     [38.5, 8.7, 84.5],
   ]
 
-  return { blocks, doors, coins, relics, spawn, spots }
+  // Guirnaldas: torre, casa de jengibre, casetas, tren, nave, castillo, mirador, arco, avenida y abeto de la plaza
+  for (const [ax, az, bx, bz] of [[58.9, 70.12, 70.1, 70.12], [58.9, 58.88, 70.1, 58.88], [58.88, 58.9, 58.88, 70.1], [70.12, 58.9, 70.12, 70.1]]) {
+    strand(ax, 13.92, az, bx, 13.92, bz, 0.4, 2)
+  }
+  for (const x of [35.5, 48.5]) strand(x, 12.96, 81, x, 12.96, 96, 0.3, 3)
+  strand(58.1, 13, 97, 58.1, 17, 101.5, 0.05)
+  strand(58.1, 17, 101.5, 58.1, 13, 106, 0.05)
+  strand(71.9, 13, 86, 71.9, 17, 90.5, 0.05)
+  strand(71.9, 17, 90.5, 71.9, 13, 95, 0.05)
+  for (const [ax, bx] of [[75, 83], [84, 92], [93, 97]]) strand(ax, 12.96, 100.1, bx, 12.96, 100.1, 0.25, 2)
+  for (const z of [55.88, 72.12]) strand(16, 14.95, z, 39, 14.95, z, 0.35, 4)
+  strand(39.12, 14.95, 56, 39.12, 14.95, 73, 0.35, 3)
+  strand(57, 21.95, 31.12, 71, 21.95, 31.12, 0.5, 2)
+  strand(38.5, 18.9, 37.5, 38.5, 18.9, 45.5, 0.5)
+  strand(60, 13.9, 108.5, 69, 13.9, 108.5, 0.6)
+  strand(60.5, G + 3.6, 84.5, 68.5, G + 3.6, 84.5, 0.9)
+  strand(60.5, G + 3.6, 104.5, 69.5, G + 3.6, 105.5, 0.9)
+  for (const [x, z] of [[VX - 6, VZ - 6], [VX + 6, VZ - 6], [VX - 6, VZ + 6], [VX + 6, VZ + 6]]) {
+    strand(VX + 0.5, star + 0.3, VZ + 0.5, x + 0.5, G + 3.9, z + 0.5, 0.7)
+  }
+
+  // Ruedas del tren: x del eje, altura del buje y cara trasera de los vagones
+  const wheels: Vec3[] = [76.5, 82.5, 85.5, 91.5, 98.5, 100.5].map((x) => [x, G + 0.42, 97])
+
+  return { blocks, doors, coins, relics, spawn, spots, lights, wheels }
 }
 
 const flat = { jitter: 0 }
 const lit = { jitter: 0, glow: true }
 
-// Hoja de una puerta con la bisagra en x = 0; la hoja espejo abre hacia el otro lado
-export function buildLeaf(style: DoorStyle, mirror: boolean) {
-  const { w, h, leaves } = DOOR_STYLES[style]
-  const L = w / leaves
-  const v = new Voxels(11)
-  const A = 0xffffff
-  const M = 0xd0d0d0
-  const S = 0xa8a8a8
-  const b = (x: number, y: number, z: number, bw: number, bh: number, bd: number, hex: number, opts = flat) =>
-    v.box(mirror ? -x - bw : x, y, z, bw, bh, bd, hex, opts)
-  b(0, 0, 0, L, h, 0.12, A)
-  if (style === 'panel') {
-    b(0.15, 1.1, 0.12, 0.7, 0.75, 0.03, M)
-    b(0.15, 0.15, 0.12, 0.7, 0.8, 0.03, M)
-    b(0.82, 0.95, 0.15, 0.1, 0.16, 0.07, A, lit)
-  } else if (style === 'candy') {
-    for (let i = 0; i < 5; i++) b(0.06, 0.1 + i * 0.37, 0.12, 0.88, 0.2, 0.03, i % 2 ? M : S)
-    b(0.34, 1.42, 0.15, 0.32, 0.32, 0.02, A, lit)
-    b(0.82, 0.9, 0.15, 0.1, 0.16, 0.07, A, lit)
-  } else if (style === 'porthole') {
-    b(0.18, 1.12, 0.12, 0.64, 0.64, 0.05, S)
-    b(0.28, 1.22, 0.17, 0.44, 0.44, 0.02, A, lit)
-    for (const x of [0.06, 0.82]) for (const y of [0.06, 1.82]) b(x, y, 0.12, 0.12, 0.12, 0.03, S)
-    b(0.14, 0.3, 0.12, 0.72, 0.1, 0.03, M)
-    b(0.14, 0.6, 0.12, 0.72, 0.1, 0.03, M)
-    b(0.8, 0.85, 0.12, 0.08, 0.36, 0.08, M)
-  } else if (style === 'tall') {
-    b(0.15, 0.15, 0.12, 0.7, 0.85, 0.03, M)
-    b(0.15, 1.15, 0.12, 0.7, 0.75, 0.03, M)
-    b(0.18, 2.05, 0.12, 0.64, 0.6, 0.03, S)
-    b(0.25, 2.1, 0.15, 0.5, 0.4, 0.02, A, lit)
-    b(0.35, 2.5, 0.15, 0.3, 0.14, 0.02, A, lit)
-    b(0.82, 1.05, 0.15, 0.1, 0.16, 0.07, A, lit)
-  } else if (style === 'barn') {
-    b(0, 0, 0.12, 1, 0.12, 0.04, M)
-    b(0, 1.88, 0.12, 1, 0.12, 0.04, M)
-    b(0, 0, 0.12, 0.12, 2, 0.04, M)
-    b(0.88, 0, 0.12, 0.12, 2, 0.04, M)
-    for (let i = 0; i < 7; i++) b(0.12 + i * 0.1, 0.13 + i * 0.24, 0.12, 0.16, 0.3, 0.03, S)
-    b(0.78, 0.9, 0.16, 0.08, 0.3, 0.06, A, lit)
-  } else if (style === 'vault') {
-    b(0.3, 0.3, 0.12, 1.4, 1.4, 0.06, M)
-    b(0.5, 0.14, 0.12, 1, 1.72, 0.06, M)
-    b(0.14, 0.5, 0.12, 1.72, 1, 0.06, M)
-    b(0.45, 0.93, 0.18, 1.1, 0.14, 0.06, S)
-    b(0.93, 0.45, 0.18, 0.14, 1.1, 0.06, S)
-    b(0.85, 0.85, 0.24, 0.3, 0.3, 0.05, A, lit)
-    for (const x of [0.06, 1.8]) for (const y of [0.06, 1.8]) b(x, y, 0.12, 0.14, 0.14, 0.05, S)
-  } else if (style === 'gate') {
-    b(0.1, 0.12, 0.12, 0.36, 2.3, 0.03, M)
-    b(0.54, 0.12, 0.12, 0.36, 2.3, 0.03, M)
-    b(0.1, 2.5, 0.12, 0.8, 0.38, 0.04, S)
-    for (const y of [0.5, 1.2, 1.9]) for (const x of [0.22, 0.66]) b(x, y, 0.15, 0.12, 0.12, 0.04, A, lit)
-    b(0.84, 1.25, 0.15, 0.1, 0.34, 0.07, A, lit)
-  } else {
-    for (let i = 0; i < 9; i++) b(0.05, 0.1 + i * 0.31, 0.12, 1.4, 0.2, 0.04, i % 2 ? M : S)
-    b(0.25, 2.27, 0.17, 1, 0.2, 0.02, A, lit)
-    b(1.3, 0.85, 0.16, 0.1, 0.4, 0.06, M)
+// Ibai asomando del regalo; las fases lo reutilizan con disfraz
+export function drawIbai(ibai: Voxels) {
+  const suit = 0x2456b8
+  const skin = 0xf2b98f
+  const hair = 0x5a3320
+  ibai.box(-0.75, 0, -0.4, 1.5, 1.3, 0.8, suit)
+  ibai.box(-0.8, 1.1, -0.45, 1.6, 0.25, 0.9, 0x9c2a2a)
+  ibai.box(-0.55, 0.3, 0.4, 1.1, 0.5, 0.06, 0x9cc7ee)
+  for (const x of [-1.25, 0.75]) {
+    ibai.box(x, 0.5, -0.25, 0.5, 1.1, 0.5, suit)
+    ibai.box(x, 1.6, -0.25, 0.5, 0.4, 0.5, skin)
   }
-  return v.build()
+  ibai.box(-0.65, 1.35, -0.6, 1.3, 1.3, 1.2, skin, flat)
+  ibai.box(-0.7, 2.4, -0.65, 1.4, 0.35, 1.3, hair)
+  ibai.box(-0.7, 1.7, -0.65, 1.4, 0.7, 0.2, hair)
+  ibai.box(-0.3, 2.75, -0.2, 0.8, 0.2, 0.7, hair)
+  ibai.box(-0.67, 1.33, 0.3, 1.34, 0.5, 0.33, hair)
+  for (const x of [-0.68, 0.58]) ibai.box(x, 1.34, -0.2, 0.1, 0.69, 0.815, hair)
+  for (const x of [-0.42, 0.12]) {
+    ibai.box(x, 2, 0.6, 0.3, 0.25, 0.03, 0xffffff, { glow: true })
+    ibai.box(x + 0.09, 2, 0.62, 0.14, 0.2, 0.03, 0x1a1a2a, { glow: true })
+    ibai.box(x - 0.03, 2.3, 0.6, 0.36, 0.08, 0.04, hair)
+  }
+  ibai.box(-0.3, 1.5, 0.63, 0.6, 0.15, 0.03, 0xffffff, { glow: true })
 }
 
 export function buildProps() {
@@ -945,28 +1090,7 @@ export function buildProps() {
   }
 
   const ibai = new Voxels(19)
-  const suit = 0x2456b8
-  const skin = 0xf2b98f
-  const hair = 0x5a3320
-  ibai.box(-0.75, 0, -0.4, 1.5, 1.3, 0.8, suit)
-  ibai.box(-0.8, 1.1, -0.45, 1.6, 0.25, 0.9, 0x9c2a2a)
-  ibai.box(-0.55, 0.3, 0.4, 1.1, 0.5, 0.06, 0x9cc7ee)
-  for (const x of [-1.25, 0.75]) {
-    ibai.box(x, 0.5, -0.25, 0.5, 1.1, 0.5, suit)
-    ibai.box(x, 1.6, -0.25, 0.5, 0.4, 0.5, skin)
-  }
-  ibai.box(-0.65, 1.35, -0.6, 1.3, 1.3, 1.2, skin, flat)
-  ibai.box(-0.7, 2.4, -0.65, 1.4, 0.35, 1.3, hair)
-  ibai.box(-0.7, 1.7, -0.65, 1.4, 0.7, 0.2, hair)
-  ibai.box(-0.3, 2.75, -0.2, 0.8, 0.2, 0.7, hair)
-  ibai.box(-0.67, 1.33, 0.3, 1.34, 0.5, 0.33, hair)
-  for (const x of [-0.68, 0.58]) ibai.box(x, 1.34, -0.2, 0.1, 0.69, 0.815, hair)
-  for (const x of [-0.42, 0.12]) {
-    ibai.box(x, 2, 0.6, 0.3, 0.25, 0.03, 0xffffff, { glow: true })
-    ibai.box(x + 0.09, 2, 0.62, 0.14, 0.2, 0.03, 0x1a1a2a, { glow: true })
-    ibai.box(x - 0.03, 2.3, 0.6, 0.36, 0.08, 0.04, hair)
-  }
-  ibai.box(-0.3, 1.5, 0.63, 0.6, 0.15, 0.03, 0xffffff, { glow: true })
+  drawIbai(ibai)
 
   const dragon = new Voxels(20)
   dragon.box(-0.6, -1, -0.6, 1.2, 1, 1.2, 0x47238a)

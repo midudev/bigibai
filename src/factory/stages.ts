@@ -1,7 +1,7 @@
 import { mulberry32 } from './voxels'
 import { B, D, H, W, at } from './world'
 
-export type StageKind = 'parkour' | 'climb' | 'maze' | 'hunt' | 'horde' | 'rain' | 'balloon' | 'ramp' | 'freeze' | 'boss' | 'ships'
+export type StageKind = 'parkour' | 'climb' | 'maze' | 'hunt' | 'horde' | 'rain' | 'balloon' | 'ramp' | 'freeze' | 'run' | 'boss' | 'ships'
 export type BossId =
   | 'pig' | 'golem' | 'glove' | 'tree' | 'top' | 'dragon' | 'snowman'
   | 'train' | 'ghost' | 'pinata' | 'robot' | 'disco' | 'clock' | 'keeper' | 'king'
@@ -12,6 +12,9 @@ type Vec3 = [number, number, number]
 
 // Campo de las fases de naves: centro y medio ancho y alto
 export const FIELD = { x: 48, y: 20, z: 48, hx: 9.5, hz: 15 }
+
+// El pasillo de la fase de correr se repite cada tantos bloques
+export const RUN_LOOP = 32
 
 export interface StageDef {
   day: number
@@ -87,9 +90,8 @@ const PLAN: Plan[] = [
     look: [B.SNOW, B.SNOW, B.GREEN],
   },
   {
-    kind: 'boss', boss: 'golem', title: 'La Tableta Suprema', weapon: 'sword', hearts: 5, hour: 17.6,
-    intro: 'Salta sus ondas y dale con la espada cuando se quede sin fuerzas.',
-    look: [B.CHOC, B.CHOC_LIGHT, B.CHOC],
+    kind: 'run', title: 'Camino a la Selectividad', weapon: 'sword', hearts: 4, hour: 8.5,
+    intro: 'Corres solo hasta el examen: cambia de carril a los lados y salta los pupitres. Esquiva a los profes y sal del carril que marque el ojo de halcón.',
   },
   {
     kind: 'climb', title: '¡Que sube el chocolate!', weapon: 'sword', hearts: 3, hour: 18.1,
@@ -464,6 +466,54 @@ export function buildStage(day: number): StageDef {
       }
     }
     if (stairs) def.checkpoints.unshift([def.spawn.x, def.spawn.y, def.spawn.z])
+  }
+
+  if (kind === 'run') {
+    // Pasillo del instituto con tres carriles y el aula del examen al fondo
+    const lane = { x0: 44, x1: 52, z0: D - 1, z1: 8, y: 7, step: 0 }
+    const floor = lane.y + 1
+    const left = lane.x0 - 1
+    const right = lane.x1 + 1
+    for (let z = lane.z1; z < D; z++) {
+      const k = z % RUN_LOOP
+      for (let x = lane.x0; x <= lane.x1; x++) {
+        const tile = (Math.floor((x - lane.x0) / 3) + (z >> 1)) % 2
+        fill(x, lane.y - 1, z, x, lane.y, z, tile ? B.PLASTER : B.STONE)
+      }
+      for (const x of [left, right]) {
+        fill(x, lane.y - 1, z, x, floor + 1, z, B.GREEN)
+        fill(x, floor + 2, z, x, floor + 5, z, B.PLASTER)
+        set(x, floor + 6, z, B.TIMBER)
+        if (k % 8 === 4) set(x, floor + 5, z, B.GLOW)
+      }
+      if (k % 16 === 0) fill(left, floor + 6, z, right, floor + 6, z, B.TIMBER)
+      // Izquierda: puertas de las aulas y un tablón de anuncios
+      for (const door of [1, 21]) {
+        if (k === door || k === door + 4) fill(left, floor, z, left, floor + 3, z, B.TIMBER)
+        else if (k > door && k < door + 4) {
+          fill(left, floor, z, left, floor + 2, z, B.WOOD)
+          set(left, floor + 3, z, B.TIMBER)
+          if (k === door + 2) set(left, floor + 2, z, B.GLASS)
+        }
+      }
+      if (k >= 9 && k <= 16) {
+        fill(left, floor + 2, z, left, floor + 3, z, k === 9 || k === 16 ? B.TIMBER : B.WOOD)
+        if (k === 11 || k === 14) set(left, floor + 3, z, B.CREAM)
+        if (k === 12) set(left, floor + 2, z, B.PINK)
+      }
+      // Derecha: taquillas y ventanas
+      if ((k >= 4 && k <= 11) || (k >= 20 && k <= 27)) {
+        fill(right, floor, z, right, floor + 2, z, z % 2 ? B.STEEL_LIGHT : B.STEEL)
+      }
+      if (k >= 13 && k <= 17) fill(right, floor + 2, z, right, floor + 4, z, B.GLASS)
+    }
+    // El aula del examen cierra el pasillo
+    fill(left, lane.y - 1, lane.z1 - 4, right, floor + 6, lane.z1 - 1, B.PLASTER)
+    fill(46, floor, lane.z1 - 1, 50, floor + 4, lane.z1 - 1, B.WOOD)
+    fill(47, floor, lane.z1 - 1, 49, floor + 3, lane.z1 - 1, B.WINDOW)
+    fill(left, floor + 6, lane.z1 - 1, right, floor + 6, lane.z1 - 1, B.GOLD)
+    def.lane = lane
+    def.spawn = { x: 48.5, y: floor, z: 118.5, yaw: 0 }
   }
 
   if (kind === 'boss' || kind === 'horde' || kind === 'rain' || kind === 'balloon') {
