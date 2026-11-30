@@ -32,7 +32,7 @@ const doors = layout
       // Cada puerta lleva su trozo de ilustración para que, cerrada, encaje con la portada
       return {
         day,
-        style: `--left: ${left}%; --top: ${top}%; --art-x: ${(left / (100 - DOOR_W)) * 100}%; --art-y: ${(top / (100 - DOOR_H)) * 100}%`,
+        style: `--left: ${left}%; --top: ${top}%; --art-x: ${(left / (100 - DOOR_W)) * 100}%; --art-y: ${(top / (100 - DOOR_H)) * 100}%; --col: ${c}`,
       }
     })
   )
@@ -350,7 +350,9 @@ const doors = layout
   }
 
   /* Días pasados: puerta abierta del todo. Hoy: entreabierta y con luz saliendo del hueco */
+  /* Las abiertas van por encima de las cerradas; las de columnas a la derecha, por encima de las de su izquierda (la bisagra abre hacia la izquierda) */
   .is-open {
+    z-index: calc(2 + var(--col));
     --door-angle: -108deg;
   }
   .is-today {
@@ -358,7 +360,7 @@ const doors = layout
   }
   /* Al entrar por una puerta: se abre de par en par con un destello dorado */
   .calendar-doors > li.is-entering {
-    z-index: 4;
+    z-index: 20;
     --door-angle: -140deg;
   }
   .calendar-doors > li.is-entering .door-leaf {
