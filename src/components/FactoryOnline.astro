@@ -1,0 +1,361 @@
+---
+import { getFactoryOnlineUrl } from '@/factory/online'
+
+interface Props {
+  variant?: 'hero' | 'compact'
+  class?: string
+}
+
+const { variant = 'hero', class: className } = Astro.props
+const onlineUrl = getFactoryOnlineUrl(import.meta.env.PUBLIC_FACTORY_WS_URL)
+---
+
+{variant === 'hero' ? (
+  <a
+    href="/fabrica"
+    class:list={['factory-online', className]}
+    data-factory-online="hero"
+    data-online-url={onlineUrl}
+    data-state="idle"
+  >
+    <span class="online-beacon" aria-hidden="true">
+      <span class="online-beacon-ring"></span>
+      <span class="online-beacon-core"></span>
+    </span>
+    <span class="online-avatars" data-online-avatars hidden aria-hidden="true">
+      <span class="voxel-avatar voxel-avatar--gold"></span>
+      <span class="voxel-avatar voxel-avatar--red"></span>
+      <span class="voxel-avatar voxel-avatar--green"></span>
+    </span>
+    <span class="online-copy" aria-live="polite" aria-atomic="true">
+      <strong class="online-count" data-online-count hidden>0</strong>
+      <span class="online-label" data-online-label>La fábrica 3D en directo</span>
+    </span>
+    <span class="online-cta" aria-hidden="true">
+      Entrar
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+        <path d="M5 12h14M12 5l7 7-7 7" />
+      </svg>
+    </span>
+  </a>
+) : (
+  <span
+    class:list={['factory-online-compact', className]}
+    data-factory-online="compact"
+    data-online-url={onlineUrl}
+    hidden
+    aria-live="polite"
+    aria-atomic="true"
+  >
+    <span class="online-beacon" aria-hidden="true">
+      <span class="online-beacon-ring"></span>
+      <span class="online-beacon-core"></span>
+    </span>
+    <strong class="online-count" data-online-count>0</strong>
+    <span data-online-label>online ahora</span>
+  </span>
+)}
+
+<script>
+  import { subscribeFactoryOnline } from '@/factory/online'
+
+  const numberFormatter = new Intl.NumberFormat('es-ES')
+  const cleanups: (() => void)[] = []
+
+  const initFactoryOnline = () => {
+    while (cleanups.length) cleanups.pop()?.()
+
+    const nodes = document.querySelectorAll<HTMLElement>('[data-factory-online]')
+    if (!nodes.length) return
+
+    nodes.forEach((node) => {
+      const url = node.dataset.onlineUrl
+      if (!url) return
+
+      const variant = node.dataset.factoryOnline
+      const countEl = node.querySelector<HTMLElement>('[data-online-count]')
+      const labelEl = node.querySelector<HTMLElement>('[data-online-label]')
+      const avatarsEl = node.querySelector<HTMLElement>('[data-online-avatars]')
+      const avatarItems = avatarsEl ? Array.from(avatarsEl.children) as HTMLElement[] : []
+
+      const unsub = subscribeFactoryOnline(url, (total) => {
+        if (variant === 'compact') {
+          if (total > 0) {
+            if (countEl) countEl.textContent = numberFormatter.format(total)
+            if (labelEl) labelEl.textContent = total === 1 ? 'persona en la fábrica' : 'en la fábrica ahora'
+            node.hidden = false
+          } else {
+            node.hidden = true
+          }
+          return
+        }
+
+        if (total > 0) {
+          node.dataset.state = 'live'
+          if (countEl) {
+            countEl.textContent = numberFormatter.format(total)
+            countEl.hidden = false
+          }
+          if (labelEl) {
+            labelEl.textContent = total === 1 ? 'persona en la fábrica' : 'en la fábrica ahora'
+          }
+          if (avatarsEl) {
+            const visibleCount = Math.min(avatarItems.length, total)
+            avatarItems.forEach((el, index) => {
+              el.hidden = index >= visibleCount
+            })
+            avatarsEl.hidden = false
+          }
+        } else {
+          node.dataset.state = 'empty'
+          if (countEl) countEl.hidden = true
+          if (avatarsEl) avatarsEl.hidden = true
+          if (labelEl) labelEl.textContent = 'La fábrica 3D abierta · Sé el primero'
+        }
+      })
+
+      cleanups.push(unsub)
+    })
+  }
+
+  document.addEventListener('astro:page-load', initFactoryOnline)
+  document.addEventListener('astro:before-swap', () => {
+    while (cleanups.length) cleanups.pop()?.()
+  })
+</script>
+
+<style>
+  .factory-online {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    max-width: 100%;
+    min-height: 38px;
+    padding: 5px 7px 5px 12px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--brand-accent) 32%, var(--border-strong));
+    background: linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--surface-raised) 86%, transparent),
+      color-mix(in srgb, var(--surface-inset) 92%, transparent)
+    );
+    box-shadow:
+      inset 0 1px 0 color-mix(in srgb, #fff 12%, transparent),
+      0 10px 26px -12px #02081a;
+    backdrop-filter: blur(8px);
+    color: var(--text-heading);
+    font-size: 13px;
+    line-height: 1.2;
+    text-decoration: none;
+    transition:
+      transform 180ms ease,
+      border-color 180ms ease,
+      box-shadow 180ms ease,
+      background 180ms ease;
+  }
+  .factory-online:hover {
+    transform: translateY(-1px);
+    border-color: color-mix(in srgb, var(--brand-accent) 70%, transparent);
+    box-shadow:
+      inset 0 1px 0 color-mix(in srgb, #fff 16%, transparent),
+      0 12px 28px -10px color-mix(in srgb, var(--brand-accent) 32%, #02081a);
+  }
+  .factory-online[data-state='live'] {
+    border-color: color-mix(in srgb, var(--status-success) 42%, var(--border-strong));
+  }
+  .factory-online[data-state='live']:hover {
+    border-color: color-mix(in srgb, var(--status-success) 75%, var(--brand-accent));
+    box-shadow:
+      inset 0 1px 0 color-mix(in srgb, #fff 16%, transparent),
+      0 12px 28px -10px color-mix(in srgb, var(--status-success) 30%, #02081a);
+  }
+
+  .online-beacon {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 10px;
+    height: 10px;
+  }
+  .online-beacon-core {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--brand-accent);
+    box-shadow: 0 0 10px color-mix(in srgb, var(--brand-accent) 70%, transparent);
+    transition: background 220ms ease, box-shadow 220ms ease;
+  }
+  .online-beacon-ring {
+    position: absolute;
+    inset: -2px;
+    border-radius: 50%;
+    background: var(--brand-accent);
+    opacity: 0;
+  }
+  .factory-online[data-state='live'] .online-beacon-core,
+  .factory-online-compact .online-beacon-core {
+    background: #4ade80;
+    box-shadow: 0 0 10px #4ade80b8;
+  }
+  .factory-online[data-state='live'] .online-beacon-ring,
+  .factory-online-compact .online-beacon-ring {
+    background: #4ade80;
+    animation: online-ping 2.2s cubic-bezier(0, 0, 0.2, 1) infinite;
+  }
+
+  /* Mini cabezas voxel a juego con los avatares de /fabrica */
+  .online-avatars {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+  }
+  .online-avatars[hidden] {
+    display: none;
+  }
+  .voxel-avatar {
+    position: relative;
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    border: 1.5px solid var(--surface-inset);
+    box-shadow: inset 0 -2px 0 #0004;
+  }
+  .voxel-avatar + .voxel-avatar {
+    margin-left: -5px;
+  }
+  .voxel-avatar[hidden] {
+    display: none;
+  }
+  .voxel-avatar::before,
+  .voxel-avatar::after {
+    content: '';
+    position: absolute;
+    top: 5px;
+    width: 2.5px;
+    height: 3.5px;
+    border-radius: 1px;
+    background: #0c1733;
+  }
+  .voxel-avatar::before {
+    left: 3.5px;
+  }
+  .voxel-avatar::after {
+    right: 3.5px;
+  }
+  .voxel-avatar--gold {
+    background: linear-gradient(180deg, #ffd24a, #d99116);
+  }
+  .voxel-avatar--red {
+    background: linear-gradient(180deg, #ff7b84, #c8323c);
+  }
+  .voxel-avatar--green {
+    background: linear-gradient(180deg, #6ee7b7, #1f8a58);
+  }
+
+  .online-copy {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 5px;
+    min-width: 0;
+    white-space: nowrap;
+  }
+  .online-count {
+    color: var(--brand-accent);
+    font-weight: bold;
+    font-variant-numeric: tabular-nums;
+  }
+  .factory-online[data-state='live'] .online-count {
+    color: var(--text-heading);
+  }
+  .online-label {
+    color: var(--text-copy);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .online-cta {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+    padding: 5px 10px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--brand-accent) 16%, transparent);
+    border: 1px solid color-mix(in srgb, var(--brand-accent) 34%, transparent);
+    color: var(--brand-accent);
+    font-size: 12px;
+    font-weight: bold;
+    transition: background 180ms ease, color 180ms ease, border-color 180ms ease;
+  }
+  .online-cta svg {
+    transition: transform 180ms ease;
+  }
+  .factory-online:hover .online-cta {
+    background: var(--brand-accent);
+    border-color: var(--brand-accent);
+    color: var(--brand-ink);
+  }
+  .factory-online:hover .online-cta svg {
+    transform: translateX(2px);
+  }
+
+  /* Variante compacta para el botón de La Fábrica en la sección del calendario */
+  .factory-online-compact {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    width: fit-content;
+    padding: 5px 11px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--status-success) 38%, var(--border-subtle));
+    background: color-mix(in srgb, var(--surface-inset) 78%, transparent);
+    color: var(--text-copy);
+    font-size: 12px;
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+  .factory-online-compact[hidden] {
+    display: none;
+  }
+  .factory-online-compact .online-count {
+    color: var(--text-heading);
+    font-weight: bold;
+    font-variant-numeric: tabular-nums;
+  }
+
+  @keyframes online-ping {
+    0% {
+      transform: scale(0.9);
+      opacity: 0.7;
+    }
+    70%,
+    100% {
+      transform: scale(2.35);
+      opacity: 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .online-beacon-ring {
+      animation: none !important;
+    }
+  }
+
+  @media (max-width: 760px) {
+    .factory-online {
+      font-size: 12px;
+      gap: 8px;
+      padding: 4px 6px 4px 10px;
+    }
+    .online-cta {
+      padding: 4px 8px;
+      font-size: 11px;
+    }
+    .voxel-avatar {
+      width: 16px;
+      height: 16px;
+    }
+  }
+</style>

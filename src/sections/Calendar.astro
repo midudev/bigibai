@@ -3,6 +3,7 @@ import { CAMPAIGN } from '@/data/campaign'
 import { getCampaignDay, isExperienceEnabled } from '@/utils/campaign'
 import AdventBoard from '@/components/AdventBoard.astro'
 import Button from '@/components/Button.astro'
+import FactoryOnline from '@/components/FactoryOnline.astro'
 import Container from '@/components/ui/Container.astro'
 import SectionHeading from '@/components/ui/SectionHeading.astro'
 const { now, unlockAllDoors } = Astro.locals
@@ -89,7 +90,10 @@ const factoryStates = Object.fromEntries(
           </svg>
         </Button>
       )}
-      <Button href="/fabrica" variant="secondary">Explorar la fábrica en 3D</Button>
+      <div class="advent-factory-cta">
+        <Button href="/fabrica" variant="secondary">Explorar la fábrica en 3D</Button>
+        <FactoryOnline variant="compact" />
+      </div>
       <p class="advent-note">
         Se abren a las 00:00 h, hora peninsular española. Los juegos son opcionales.
       </p>
@@ -449,6 +453,12 @@ const factoryStates = Object.fromEntries(
   }
   .advent-copy :global(.ui-heading) {
     font-size: clamp(30px, 3vw, 40px);
+  }
+  .advent-factory-cta {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
   }
   .advent-description {
     color: var(--text-copy);

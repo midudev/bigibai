@@ -16,6 +16,11 @@ const SHARD_DECAY_MS = 60_000
 const MAX_SHARD_PROBES = 16
 const DIRECTORY_CACHE_MS = 3_000
 const DIRECTORY_STALE_MS = 90_000
+const ONLINE_CACHE_MS = 20_000
+const ONLINE_BROWSER_TTL_S = 20
+const ONLINE_EDGE_TTL_S = 30
+const ONLINE_SWR_TTL_S = 60
+const ONLINE_CACHE_KEY = 'https://factory-hub.internal/online'
 const REPORT_THROTTLE_MS = 4_000
 const STATS_REFRESH_MS = 15_000
 // El cliente manda ~7 poses/s (10 en pestañas previas): por encima de esto es un script inundando la sala
@@ -94,6 +99,15 @@ interface DurableObjectState {
   acceptWebSocket(ws: WebSocket, tags?: string[]): void
   getWebSockets(tag?: string): HibernatingWebSocket[]
   waitUntil(promise: Promise<unknown>): void
+}
+
+interface WorkerExecutionContext {
+  waitUntil(promise: Promise<unknown>): void
+}
+
+function getDefaultCache(): Cache | null {
+  const storage = (globalThis as { caches?: CacheStorage & { default?: Cache } }).caches
+  return storage?.default ?? null
 }
 
 declare class WebSocketPair {
@@ -190,6 +204,9 @@ let activePublicShard = 1
 let activeShardResetAt = 0
 let cachedDirectory: DirectorySnapshot | null = null
 let cachedDirectoryAt = 0
+let cachedOnlineTotal: number | null = null
+let cachedOnlineAt = 0
+let pendingOnlineTotal: Promise<number> | null = null
 
 async function getDirectorySnapshot(env: Env, force = false): Promise<DirectorySnapshot | null> {
   const now = Date.now()
@@ -203,6 +220,8 @@ async function getDirectorySnapshot(env: Env, force = false): Promise<DirectoryS
     const data = (await res.json()) as DirectorySnapshot
     cachedDirectory = data
     cachedDirectoryAt = now
+    cachedOnlineTotal = data.total
+    cachedOnlineAt = now
     if (data.suggestedShard >= 1 && data.suggestedShard <= MAX_PUBLIC_SHARDS) {
       activePublicShard = data.suggestedShard
       activeShardResetAt = now
@@ -211,6 +230,39 @@ async function getDirectorySnapshot(env: Env, force = false): Promise<DirectoryS
   } catch {
     return cachedDirectory
   }
+}
+
+// Conteo global cacheado en memoria por isolate y coalescido ante ráfagas simultáneas
+async function getOnlineTotal(env: Env): Promise<number> {
+  const now = Date.now()
+  if (cachedOnlineTotal !== null && now - cachedOnlineAt < ONLINE_CACHE_MS) {
+    return cachedOnlineTotal
+  }
+  if (cachedDirectory && now - cachedDirectoryAt < ONLINE_CACHE_MS) {
+    cachedOnlineTotal = cachedDirectory.total
+    cachedOnlineAt = cachedDirectoryAt
+    return cachedDirectory.total
+  }
+  if (pendingOnlineTotal) return pendingOnlineTotal
+
+  pendingOnlineTotal = (async () => {
+    try {
+      const dir = env.HUB_DIRECTORY.get(env.HUB_DIRECTORY.idFromName('global'))
+      const res = await dir.fetch(new Request('https://directory/online'))
+      if (!res.ok) return cachedOnlineTotal ?? 0
+      const data = (await res.json()) as { total?: number }
+      const total = Math.max(0, Math.floor(Number(data.total) || 0))
+      cachedOnlineTotal = total
+      cachedOnlineAt = Date.now()
+      return total
+    } catch {
+      return cachedOnlineTotal ?? 0
+    } finally {
+      pendingOnlineTotal = null
+    }
+  })()
+
+  return pendingOnlineTotal
 }
 
 function rejectAllFull(): Response {
@@ -320,13 +372,60 @@ async function allowConnection(env: Env, ip: string): Promise<boolean> {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: WorkerExecutionContext): Promise<Response> {
     const url = new URL(request.url)
 
     if (url.pathname === '/health' || url.pathname === '/factory-hub/health') {
       return new Response('ok', {
         headers: { 'content-type': 'text/plain', 'access-control-allow-origin': '*' },
       })
+    }
+
+    if (url.pathname === '/online' || url.pathname === '/factory-hub/online') {
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
+        return new Response('Method not allowed', { status: 405, headers: { allow: 'GET, HEAD' } })
+      }
+      const origin = request.headers.get('Origin')
+      if (origin && !isOriginAllowed(request, env)) {
+        return new Response('Forbidden origin', { status: 403 })
+      }
+
+      const corsHeader = origin
+        ? origin
+        : !env.ALLOWED_ORIGINS || env.ALLOWED_ORIGINS.includes('*')
+          ? '*'
+          : null
+      const cacheControl = `public, max-age=${ONLINE_BROWSER_TTL_S}, s-maxage=${ONLINE_EDGE_TTL_S}, stale-while-revalidate=${ONLINE_SWR_TTL_S}`
+
+      const cache = getDefaultCache()
+      const cacheKey = new Request(ONLINE_CACHE_KEY, { method: 'GET' })
+      if (cache) {
+        const hit = await cache.match(cacheKey)
+        if (hit) {
+          const headers = new Headers(hit.headers)
+          if (corsHeader) headers.set('access-control-allow-origin', corsHeader)
+          if (origin) headers.set('vary', 'Origin')
+          return new Response(request.method === 'HEAD' ? null : hit.body, { status: hit.status, headers })
+        }
+      }
+
+      const total = await getOnlineTotal(env)
+      const body = JSON.stringify({ total })
+      const edgeHeaders: Record<string, string> = {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': cacheControl,
+      }
+      if (cache) {
+        const toCache = new Response(body, { headers: edgeHeaders })
+        const putPromise = cache.put(cacheKey, toCache)
+        if (ctx) ctx.waitUntil(putPromise)
+        else await putPromise
+      }
+
+      const responseHeaders: Record<string, string> = { ...edgeHeaders }
+      if (corsHeader) responseHeaders['access-control-allow-origin'] = corsHeader
+      if (origin) responseHeaders.vary = 'Origin'
+      return new Response(request.method === 'HEAD' ? null : body, { headers: responseHeaders })
     }
 
     if (url.pathname === '/rooms' || url.pathname === '/factory-hub/rooms') {
@@ -936,6 +1035,13 @@ export class HubDirectory {
           }
         }
       } catch {}
+      this.prune(now)
+      return new Response(JSON.stringify({ total: this.totalCount() }), {
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+
+    if (url.pathname === '/online') {
       this.prune(now)
       return new Response(JSON.stringify({ total: this.totalCount() }), {
         headers: { 'content-type': 'application/json' },

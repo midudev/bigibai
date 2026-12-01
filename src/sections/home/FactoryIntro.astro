@@ -1,6 +1,7 @@
 ---
 import Button from '@/components/Button.astro'
 import FactoryLogo from '@/components/ui/FactoryLogo.astro'
+import FactoryOnline from '@/components/FactoryOnline.astro'
 import ChocolateBox from '@/components/ChocolateBox.astro'
 import IbaiReel from '@/components/IbaiReel.astro'
 import { CAMPAIGN } from '@/data/campaign'
@@ -14,6 +15,7 @@ const { campaignCopy, calendarProgress, highlights } = Astro.props
 
 <section class="factory-hero site-container site-container--wide" aria-labelledby="factory-title">
   <div class="hero-copy">
+    <FactoryOnline class="hero-online" />
     <h1 id="factory-title">
       <span class="sr-only">{CAMPAIGN.name} y la fábrica de regalos</span>
       <FactoryLogo decorative />
@@ -141,6 +143,9 @@ const { campaignCopy, calendarProgress, highlights } = Astro.props
   .hero-copy {
     position: relative;
     z-index: 2;
+  }
+  .hero-copy :global(.hero-online) {
+    margin-bottom: 18px;
   }
   h1 {
     width: min(100%, 570px);
