@@ -18,7 +18,7 @@ let reader: CanvasRenderingContext2D | null = null
 
 export async function loadFigure(day: number, rows: number) {
   const img = new Image()
-  img.src = `/2026/chocolates/${day}.webp`
+  img.src = `/2026/chocolates/mini/${day}.webp`
   await img.decode()
   await yieldToMain()
   const voxel = HEIGHT / rows
