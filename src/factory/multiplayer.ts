@@ -186,6 +186,20 @@ export function createFactoryHubClient(opts: HubClientOptions) {
     } catch {}
   }
 
+  const applyPose = (id: number, flags: number, speed: number, view: DataView, offset: number) => {
+    const peer = peers.get(id)
+    if (!peer) return
+    peer.x = view.getFloat32(offset, true)
+    peer.y = view.getFloat32(offset + 4, true)
+    peer.z = view.getFloat32(offset + 8, true)
+    peer.yaw = (view.getInt16(offset + 12, true) / 32767) * Math.PI
+    peer.pitch = (view.getInt16(offset + 14, true) / 32767) * (Math.PI / 2)
+    peer.speed = speed / 20
+    peer.onGround = Boolean(flags & FLAG_GROUND)
+    peer.inLiquid = Boolean(flags & FLAG_LIQUID)
+    peer.inStage = Boolean(flags & FLAG_STAGE)
+  }
+
   const scheduleReconnect = () => {
     if (!enabled || retryTimer) return
     const wait = retryMs
@@ -221,6 +235,7 @@ export function createFactoryHubClient(opts: HubClientOptions) {
 
     url.searchParams.set('room', targetRoom || 'public')
     url.searchParams.set('color', String(color))
+    url.searchParams.set('v', '2')
 
     let socket: WebSocket
     try {
@@ -245,22 +260,18 @@ export function createFactoryHubClient(opts: HubClientOptions) {
     socket.onmessage = (event) => {
       if (ws !== socket) return
       if (event.data instanceof ArrayBuffer) {
-        if (event.data.byteLength !== 22) return
         const view = new DataView(event.data)
-        if (view.getUint8(0) !== 1) return
-        const flags = view.getUint8(1)
-        const id = view.getUint16(2, true)
-        const peer = peers.get(id)
-        if (!peer) return
-        peer.x = view.getFloat32(4, true)
-        peer.y = view.getFloat32(8, true)
-        peer.z = view.getFloat32(12, true)
-        peer.yaw = (view.getInt16(16, true) / 32767) * Math.PI
-        peer.pitch = (view.getInt16(18, true) / 32767) * (Math.PI / 2)
-        peer.speed = view.getUint8(20) / 20
-        peer.onGround = Boolean(flags & FLAG_GROUND)
-        peer.inLiquid = Boolean(flags & FLAG_LIQUID)
-        peer.inStage = Boolean(flags & FLAG_STAGE)
+        if (view.byteLength < 2) return
+        const type = view.getUint8(0)
+        if (type === 1 && view.byteLength === 22) {
+          applyPose(view.getUint16(2, true), view.getUint8(1), view.getUint8(20), view, 4)
+        } else if (type === 2) {
+          const count = view.getUint8(1)
+          if (view.byteLength !== 2 + count * 20) return
+          for (let offset = 2; offset < view.byteLength; offset += 20) {
+            applyPose(view.getUint16(offset, true), view.getUint8(offset + 2), view.getUint8(offset + 3), view, offset + 4)
+          }
+        }
         return
       }
 

@@ -7,6 +7,8 @@ const MAX_COLOR = 7
 const EMOTE_COOLDOWN_MS = 1100
 const POSE_COOLDOWN_MS = 50
 const PROFILE_COOLDOWN_MS = 1000
+const POSE_BATCH_MS = 100
+const POSE_ENTRY_BYTES = 20
 // El cliente manda 10 poses/s: por encima de esto es un script inundando la sala
 const MAX_MESSAGES_PER_SECOND = 40
 // Una misma IP no puede llenar una sala pública con bots; el resto de sus conexiones van a otra sala
@@ -103,6 +105,7 @@ interface PeerAttachment {
   lastPoseAt: number
   lastEmoteAt: number
   lastProfileAt?: number
+  batch?: boolean
 }
 
 function randomSafeName(usedNames: Set<string>): string {
@@ -216,6 +219,8 @@ export class FactoryRoom {
   private hydrated = false
   private poseOut = new ArrayBuffer(22)
   private poseOutView = new DataView(this.poseOut)
+  private dirtyPoses = new Set<PeerAttachment>()
+  private flushTimer: ReturnType<typeof setTimeout> | null = null
 
   constructor(ctx: DurableObjectState) {
     this.ctx = ctx
@@ -270,14 +275,7 @@ export class FactoryRoom {
 
   private broadcast(payload: string | ArrayBuffer, exclude?: WebSocket) {
     for (const ws of this.ctx.getWebSockets()) {
-      if (ws === exclude) continue
-      try {
-        ws.send(payload)
-      } catch {
-        try {
-          ws.close(1011, 'Send failed')
-        } catch {}
-      }
+      if (ws !== exclude) this.send(ws, payload)
     }
   }
 
@@ -320,6 +318,7 @@ export class FactoryRoom {
       flags: 1,
       lastPoseAt: 0,
       lastEmoteAt: 0,
+      batch: url.searchParams.get('v') === '2',
     }
 
     this.ctx.acceptWebSocket(server)
@@ -416,19 +415,9 @@ export class FactoryRoom {
         ws.serializeAttachment(peer)
       }
 
-      // Reenvío compacto con peerId (22 bytes) reutilizando el buffer
-      const outView = this.poseOutView
-      outView.setUint8(0, 1)
-      outView.setUint8(1, flags)
-      outView.setUint16(2, peer.id, true)
-      outView.setFloat32(4, x, true)
-      outView.setFloat32(8, y, true)
-      outView.setFloat32(12, z, true)
-      outView.setInt16(16, yawQ, true)
-      outView.setInt16(18, pitchQ, true)
-      outView.setUint8(20, speed)
-      outView.setUint8(21, 0)
-      this.broadcast(this.poseOut, ws)
+      this.sendLegacyPose(ws, peer, yawQ, pitchQ)
+      this.dirtyPoses.add(peer)
+      this.flushTimer ??= setTimeout(() => this.flushPoses(), POSE_BATCH_MS)
       return
     }
 
@@ -460,6 +449,68 @@ export class FactoryRoom {
     }
   }
 
+  // Pestañas cargadas antes de las tramas agrupadas
+  private sendLegacyPose(from: HibernatingWebSocket, peer: PeerAttachment, yawQ: number, pitchQ: number) {
+    const out = this.poseOutView
+    let ready = false
+    for (const [ws, data] of this.peersCache) {
+      if (ws === from || data.batch) continue
+      if (!ready) {
+        ready = true
+        out.setUint8(0, 1)
+        out.setUint8(1, peer.flags)
+        out.setUint16(2, peer.id, true)
+        out.setFloat32(4, peer.x, true)
+        out.setFloat32(8, peer.y, true)
+        out.setFloat32(12, peer.z, true)
+        out.setInt16(16, yawQ, true)
+        out.setInt16(18, pitchQ, true)
+        out.setUint8(20, peer.speed)
+        out.setUint8(21, 0)
+      }
+      this.send(ws, this.poseOut)
+    }
+  }
+
+  // Trama 2: [2, n] y n entradas de 20 bytes (id, flags, speed, x, y, z, yaw, pitch)
+  private flushPoses() {
+    this.flushTimer = null
+    const count = this.dirtyPoses.size
+    if (!count) return
+
+    const frame = new ArrayBuffer(2 + count * POSE_ENTRY_BYTES)
+    const view = new DataView(frame)
+    view.setUint8(0, 2)
+    view.setUint8(1, count)
+    let offset = 2
+    for (const peer of this.dirtyPoses) {
+      view.setUint16(offset, peer.id, true)
+      view.setUint8(offset + 2, peer.flags)
+      view.setUint8(offset + 3, peer.speed)
+      view.setFloat32(offset + 4, peer.x, true)
+      view.setFloat32(offset + 8, peer.y, true)
+      view.setFloat32(offset + 12, peer.z, true)
+      view.setInt16(offset + 16, Math.round((peer.yaw / Math.PI) * 32767), true)
+      view.setInt16(offset + 18, Math.round((peer.pitch / (Math.PI / 2)) * 32767), true)
+      offset += POSE_ENTRY_BYTES
+    }
+    this.dirtyPoses.clear()
+
+    for (const [ws, data] of this.peersCache) {
+      if (data.batch) this.send(ws, frame)
+    }
+  }
+
+  private send(ws: HibernatingWebSocket, payload: string | ArrayBuffer) {
+    try {
+      ws.send(payload)
+    } catch {
+      try {
+        ws.close(1011, 'Send failed')
+      } catch {}
+    }
+  }
+
   webSocketClose(ws: HibernatingWebSocket) {
     this.removePeer(ws)
   }
@@ -474,6 +525,7 @@ export class FactoryRoom {
     this.lastPersisted.delete(ws)
     this.messageWindows.delete(ws)
     if (!peer) return
+    this.dirtyPoses.delete(peer)
     this.broadcast(JSON.stringify({ t: 'leave', id: peer.id }), ws)
   }
 }
