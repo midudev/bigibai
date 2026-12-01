@@ -20,6 +20,7 @@ export type Sfx =
   | 'roar'
   | 'checkpoint'
   | 'bossdown'
+  | 'boom'
   | 'hurt'
   | 'warp'
   | 'win'
@@ -289,6 +290,14 @@ export function createAudio(muted: boolean) {
       else if (name === 'warp') tone(master, 'triangle', 180, 1400, now, 0.55, 0.2)
       else if (name === 'checkpoint') arpeggio(['E5', 'B5', 'E6'], 'triangle', 0.08, 0.2)
       else if (name === 'bossdown') arpeggio(['C6', 'G5', 'E5', 'C5', 'G4', 'C4'], 'square', 0.09, 0.11)
+      else if (name === 'boom') {
+        noise(master, now, 0.95, 0.65, 240)
+        noise(master, now, 0.35, 0.35, 1800, 'bandpass')
+        noise(master, now + 0.04, 0.55, 0.22, 4200, 'highpass')
+        tone(master, 'triangle', 120, 26, now, 0.75, 0.5)
+        tone(master, 'sawtooth', 95, 32, now, 0.45, 0.16)
+        arpeggio(['C5', 'G5', 'C6', 'E6', 'G6'], 'triangle', 0.045, 0.12)
+      }
       else if (name === 'win') arpeggio(['C5', 'E5', 'G5', 'C6', 'G5', 'C6', 'E6'], 'square', 0.11, 0.11)
       else if (name === 'lose') arpeggio(['G4', 'E4', 'C4', 'A3'], 'triangle', 0.16, 0.24)
     },

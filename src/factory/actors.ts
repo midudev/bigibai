@@ -1,5 +1,5 @@
 import {
-  CanvasTexture, Color, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, NearestFilter, PlaneGeometry, Quaternion,
+  CanvasTexture, Color, Euler, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, NearestFilter, PlaneGeometry, Quaternion,
   SRGBColorSpace, Sprite, SpriteMaterial, Vector3,
 } from 'three'
 import type { BufferGeometry, Material, Scene } from 'three'
@@ -33,6 +33,7 @@ export type StageSound =
   | 'coin'
   | 'checkpoint'
   | 'bossdown'
+  | 'boom'
 
 export interface StageCtx {
   scene: Scene
@@ -609,7 +610,7 @@ export function disposeModels(models: Models) {
 }
 
 const SHOTS = 96
-const WAVES = 3
+const WAVES = 5
 const SEGMENTS = 30
 const MARKERS = 20
 const BEAMS = 2
@@ -788,16 +789,16 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
 
   // Ondas expansivas: hay que saltarlas
   const rings = add(new InstancedMesh(models.segment, ctx.mat, WAVES * SEGMENTS), false)
-  const wave = Array.from({ length: WAVES }, () => ({ x: 0, y: 0, z: 0, r: 0, speed: 0, max: 0, on: false, hex: 0 }))
+  const wave = Array.from({ length: WAVES }, () => ({ x: 0, y: 0, z: 0, r: 0, speed: 0, max: 0, on: false, hex: 0, harmless: false }))
   for (let i = 0; i < WAVES * SEGMENTS; i++) {
     rings.setMatrixAt(i, hide)
     rings.setColorAt(i, color.set(0xffffff))
   }
   rings.count = 0
-  const shock = (x: number, y: number, z: number, speed: number, max: number, hex: number) => {
+  const shock = (x: number, y: number, z: number, speed: number, max: number, hex: number, harmless = false) => {
     const i = wave.findIndex((item) => !item.on)
     if (i < 0) return
-    Object.assign(wave[i], { x, y, z, speed, max, hex, r: 1.5, on: true })
+    Object.assign(wave[i], { x, y, z, speed, max, hex, harmless, r: 1.5, on: true })
   }
   const updateWaves = (dt: number) => {
     let n = 0
@@ -811,7 +812,7 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
       }
       const reach = Math.hypot(pos.x - w.x, pos.z - w.z)
       // Basta con estar en el aire, aunque sea por poco, para que la onda pase por debajo
-      if (Math.abs(reach - w.r) < 0.45 && pos.y - w.y < 0.3) ctx.hurt(pos.x - w.x, pos.z - w.z)
+      if (!w.harmless && Math.abs(reach - w.r) < 0.45 && pos.y - w.y < 0.3) ctx.hurt(pos.x - w.x, pos.z - w.z)
       const stretch = (w.r * Math.PI * 2) / SEGMENTS / 1.2
       color.set(w.hex)
       for (let k = 0; k < SEGMENTS; k++) {
@@ -1694,6 +1695,186 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
     ctx.win(1 + (lost <= def.bite ? 1 : 0) + (extra ? 1 : 0))
   }
 
+  // Efectos de derrota del jefe: trozos de vóxeles, bolas de fuego y rayos de sobrecarga
+  const DEBRIS = 72
+  const BOSS_FX = 64
+  const RAYS = 14
+  const euler = new Euler()
+  const rayDir = new Vector3()
+  const debrisMesh = def.boss ? add(new InstancedMesh(models.cube, ctx.mat, DEBRIS)) : null
+  const fxMesh = def.boss ? add(new InstancedMesh(models.ember, ctx.mat, BOSS_FX), false) : null
+  const rayMesh = def.boss ? add(new InstancedMesh(models.ember, ctx.mat, RAYS), false) : null
+  const debris = Array.from({ length: def.boss ? DEBRIS : 0 }, () => ({
+    x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
+    rx: 0, ry: 0, rz: 0, vrx: 0, vry: 0, vrz: 0,
+    size: 0.4, life: 0, max: 1, hex: 0xffffff, bounces: 0,
+  }))
+  const bossFx = Array.from({ length: def.boss ? BOSS_FX : 0 }, () => ({
+    x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
+    size: 1, life: 0, max: 0.6, spin: 0, core: false,
+  }))
+  const rayDirs = Array.from({ length: def.boss ? RAYS : 0 }, (_, i) => {
+    const phi = Math.acos(1 - ((i + 0.5) / RAYS) * 1.35)
+    const theta = i * 2.3999632
+    return new Vector3(Math.sin(phi) * Math.cos(theta), Math.cos(phi), Math.sin(phi) * Math.sin(theta)).normalize()
+  })
+  if (debrisMesh && fxMesh && rayMesh) {
+    for (let i = 0; i < DEBRIS; i++) {
+      debrisMesh.setMatrixAt(i, hide)
+      debrisMesh.setColorAt(i, color.set(0xffffff))
+    }
+    for (let i = 0; i < BOSS_FX; i++) {
+      fxMesh.setMatrixAt(i, hide)
+      fxMesh.setColorAt(i, color.set(0xffffff))
+    }
+    for (let i = 0; i < RAYS; i++) {
+      rayMesh.setMatrixAt(i, hide)
+      rayMesh.setColorAt(i, color.set(0xfff6d0))
+    }
+    debrisMesh.count = 0
+    fxMesh.count = 0
+    rayMesh.count = 0
+  }
+  let fxCursor = 0
+  const spawnFx = (x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, life: number, core = false) => {
+    if (!bossFx.length) return
+    const item = bossFx[fxCursor++ % BOSS_FX]
+    Object.assign(item, { x, y, z, vx, vy, vz, size, life, max: life, spin: Math.random() * Math.PI * 2, core })
+  }
+  const spawnDebris = (cx: number, cy: number, cz: number, r: number, isKing: boolean) => {
+    if (!debris.length || !def.boss) return
+    const base = new Color(BOSSES[def.boss].hex)
+    const dark = base.clone().multiplyScalar(0.55).getHex()
+    const light = base.clone().lerp(new Color(0xffffff), 0.35).getHex()
+    const palette = isKing
+      ? [0x24242c, 0x33333d, 0xff5a1f, 0xff8a2a, 0xf8b132, 0xc8323c, 0xfff6d0]
+      : [BOSSES[def.boss].hex, BOSSES[def.boss].hex, dark, light, 0xf8b132, 0xff8a2a, 0xfff6d0]
+    for (let i = 0; i < debris.length; i++) {
+      const a = Math.random() * Math.PI * 2
+      const elev = (Math.random() - 0.15) * Math.PI * 0.65
+      const rad = Math.random() * r * 0.9
+      const ox = Math.cos(a) * Math.cos(elev) * rad
+      const oy = Math.sin(elev) * rad
+      const oz = Math.sin(a) * Math.cos(elev) * rad
+      const speed = (isKing ? 8.5 : 6.5) + Math.random() * (isKing ? 11.5 : 9)
+      const len = Math.hypot(ox, oy, oz) || 1
+      Object.assign(debris[i], {
+        x: cx + ox,
+        y: Math.max(arena.y + 0.4, cy + oy),
+        z: cz + oz,
+        vx: (ox / len) * speed + (Math.random() - 0.5) * 3,
+        vy: 5.5 + Math.random() * (isKing ? 11.5 : 8.5),
+        vz: (oz / len) * speed + (Math.random() - 0.5) * 3,
+        rx: Math.random() * Math.PI * 2,
+        ry: Math.random() * Math.PI * 2,
+        rz: Math.random() * Math.PI * 2,
+        vrx: (Math.random() - 0.5) * 14,
+        vry: (Math.random() - 0.5) * 14,
+        vrz: (Math.random() - 0.5) * 14,
+        size: 0.3 + Math.random() * (isKing ? 0.55 : 0.42),
+        life: 1.55 + Math.random() * 1.15,
+        max: 2.7,
+        hex: palette[i % palette.length],
+        bounces: 0,
+      })
+    }
+  }
+  const clearHazards = () => {
+    for (const b of shot) if (b.foe) b.life = 0
+    for (const w of wave) w.on = false
+    for (const m of mark) {
+      m.life = 0
+      m.boom = false
+    }
+    for (const b of bar) b.on = false
+  }
+  const updateBossFx = (dt: number) => {
+    if (debrisMesh) {
+      let dn = 0
+      for (let i = 0; i < debris.length; i++) {
+        const d = debris[i]
+        if (d.life <= 0) continue
+        d.life -= dt
+        if (d.life <= 0) continue
+        d.vy -= 24 * dt
+        d.x += d.vx * dt
+        d.y += d.vy * dt
+        d.z += d.vz * dt
+        const floor = arena.y + d.size * 0.5
+        if (d.y < floor) {
+          d.y = floor
+          if (Math.abs(d.vy) > 2.2) {
+            d.vy = -d.vy * 0.46
+            d.vx *= 0.72
+            d.vz *= 0.72
+            d.vrx *= 0.65
+            d.vry *= 0.65
+            d.vrz *= 0.65
+            if (d.bounces === 0 && i % 4 === 0) ctx.burst(d.x - 0.5, arena.y + 0.1, d.z - 0.5, d.hex, 2)
+            d.bounces++
+          } else {
+            d.vy = 0
+            d.vx *= Math.max(0, 1 - dt * 6)
+            d.vz *= Math.max(0, 1 - dt * 6)
+            d.vrx *= Math.max(0, 1 - dt * 6)
+            d.vry *= Math.max(0, 1 - dt * 6)
+            d.vrz *= Math.max(0, 1 - dt * 6)
+          }
+        }
+        d.rx += d.vrx * dt
+        d.ry += d.vry * dt
+        d.rz += d.vrz * dt
+        const fade = Math.min(1, d.life / 0.45)
+        const sc = d.size * fade
+        q.setFromEuler(euler.set(d.rx, d.ry, d.rz))
+        debrisMesh.setMatrixAt(dn, m4.compose(p.set(d.x, d.y, d.z), q, s.set(sc, sc, sc)))
+        debrisMesh.setColorAt(dn, color.set(d.hex))
+        dn++
+      }
+      debrisMesh.count = dn
+      if (dn > 0) {
+        debrisMesh.instanceMatrix.needsUpdate = true
+        debrisMesh.instanceColor!.needsUpdate = true
+      }
+    }
+    if (fxMesh) {
+      let fn = 0
+      for (let i = 0; i < bossFx.length; i++) {
+        const f = bossFx[i]
+        if (f.life <= 0) continue
+        f.life -= dt
+        if (f.life <= 0) continue
+        const age = 1 - f.life / f.max
+        const drag = Math.max(0, 1 - dt * (f.core ? 1 : 2.6))
+        f.vx *= drag
+        f.vz *= drag
+        f.vy = f.core ? f.vy : f.vy * drag + 2.8 * dt
+        f.x += f.vx * dt
+        f.y += f.vy * dt
+        f.z += f.vz * dt
+        f.spin += dt * (f.core ? 5 : 3.5)
+        const grow = f.core
+          ? Math.sin(age * Math.PI) * 1.45
+          : age < 0.2 ? 0.45 + (age / 0.2) * 0.75 : (1 - (age - 0.2) / 0.8) * 1.2
+        const sc = Math.max(0.01, f.size * grow)
+        q.setFromEuler(euler.set(f.spin, f.spin * 0.7, f.spin * 0.4))
+        fxMesh.setMatrixAt(fn, m4.compose(p.set(f.x, f.y, f.z), q, s.set(sc, sc, sc)))
+        fxMesh.setColorAt(fn, f.core ? FIRE[age < 0.5 ? 0 : 1] : fireColor(age))
+        fn++
+      }
+      fxMesh.count = fn
+      if (fn > 0) {
+        fxMesh.instanceMatrix.needsUpdate = true
+        fxMesh.instanceColor!.needsUpdate = true
+      }
+    }
+  }
+  const death = {
+    elapsed: 0, detonateAt: 1.35, detonated: false,
+    x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1, cy: 0, r: 2.5,
+    nextPop: 0, pops: 0, sparkleT: 0,
+  }
+
   // Jefes: cada uno vive en bosses.ts y aquí se le da con qué atacar
   const boss: BossState = {
     x: arena.x, y: arena.y, z: arena.z - 6, a: 0, hp: 1, max: 1, state: 'walk', t: 2, cycle: 0,
@@ -1717,9 +1898,37 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
     showBoss()
     if (boss.hp > 0.001) return
     boss.hp = 0
-    boss.dying = 1.6
+    const isKing = def.boss === 'king'
+    boss.dying = isKing ? 3.15 : 2.75
+    if (bossMesh) {
+      bossMesh.rotation.order = 'YXZ'
+      Object.assign(death, {
+        elapsed: 0,
+        detonateAt: isKing ? 1.55 : 1.35,
+        detonated: false,
+        x: bossMesh.position.x,
+        y: bossMesh.position.y,
+        z: bossMesh.position.z,
+        rx: bossMesh.rotation.x,
+        ry: bossMesh.rotation.y,
+        rz: bossMesh.rotation.z,
+        sx: bossMesh.scale.x,
+        sy: bossMesh.scale.y,
+        sz: bossMesh.scale.z,
+        cy: Math.max(arena.y + 1.8, bossTarget.y),
+        r: Math.max(2, bossTarget.r),
+        nextPop: 0.12,
+        pops: 0,
+        sparkleT: 0.12,
+      })
+    }
+    const idx = targets.indexOf(bossTarget)
+    if (idx >= 0) targets.splice(idx, 1)
+    clearHazards()
+    ctx.sound('roar')
     ctx.sound('bossdown')
     ctx.shake(0.8)
+    ctx.burst(death.x - 0.5, death.cy, death.z - 0.5, BOSSES[def.boss!].hex, 20)
     ctx.say(`GG. ${BOSSES[def.boss!].lines[2]}`)
   }
   const touch = (r: number, top: number, harmless = false, ox = 0, oz = 0) => {
@@ -1779,13 +1988,137 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
     ctx.foeFlash.value = boss.flash / FLASH
     if (boss.dying) {
       boss.dying -= dt
-      bossMesh.rotation.z += dt * 3
-      bossMesh.scale.multiplyScalar(Math.max(0, 1 - dt * 1.4))
-      if (Math.random() < 0.5) ctx.burst(boss.x - 0.5 + (Math.random() - 0.5) * 3, boss.y + Math.random() * 3, boss.z - 0.5 + (Math.random() - 0.5) * 3, 0xf8b132, 4)
+      death.elapsed += dt
+      const isKing = def.boss === 'king'
+      const bossHex = BOSSES[def.boss!].hex
+      if (!death.detonated) {
+        const u = Math.min(1, death.elapsed / death.detonateAt)
+        const lift = Math.pow(u, 1.45) * (isKing ? 1.5 : 1.05)
+        const jitter = 0.06 + u * u * 0.34
+        const jx = Math.sin(death.elapsed * 57) * jitter
+        const jz = Math.cos(death.elapsed * 63) * jitter
+        const swell = 1 + u * 0.16 + Math.sin(death.elapsed * (16 + u * 38)) * (0.03 + u * 0.07)
+        const pinch = u > 0.87 ? 1 - ((u - 0.87) / 0.13) * 0.24 : 1
+        const sc = swell * pinch
+        bossMesh.position.set(death.x + jx, death.y + lift, death.z + jz)
+        bossMesh.rotation.set(
+          death.rx - Math.sin(u * Math.PI * 0.5) * 0.3,
+          death.ry + Math.sin(death.elapsed * 19) * 0.14 * u,
+          death.rz * (1 - u)
+        )
+        bossMesh.scale.set(death.sx * sc, death.sy * sc * (1 + u * 0.06), death.sz * sc)
+        ctx.foeFlash.value = u > 0.84 ? 1 : Math.sin(death.elapsed * (18 + u * 44)) > 0 ? 0.45 + u * 0.55 : u * 0.35
+
+        // Explosiones en cadena recorriendo el cuerpo del jefe
+        death.nextPop -= dt
+        if (death.nextPop <= 0) {
+          death.pops++
+          death.nextPop = Math.max(0.08, 0.21 - u * 0.12)
+          const px = death.x + (Math.random() - 0.5) * death.r * 1.5
+          const py = death.cy + lift + (Math.random() - 0.5) * death.r * 1.1
+          const pz = death.z + (Math.random() - 0.5) * death.r * 1.5
+          for (let k = 0; k < 3; k++) {
+            spawnFx(
+              px + (Math.random() - 0.5) * 0.8,
+              py + (Math.random() - 0.5) * 0.8,
+              pz + (Math.random() - 0.5) * 0.8,
+              (Math.random() - 0.5) * 3,
+              1.5 + Math.random() * 2.5,
+              (Math.random() - 0.5) * 3,
+              0.75 + Math.random() * 0.75,
+              0.45 + Math.random() * 0.25
+            )
+          }
+          ctx.burst(px - 0.5, py, pz - 0.5, death.pops % 2 ? 0xf8b132 : bossHex, 8)
+          ctx.shake(0.18 + u * 0.26)
+          ctx.sound(death.pops % 3 === 0 ? 'slam' : 'hit')
+        }
+
+        // Rayos de energía saliendo desde el núcleo antes de estallar
+        if (rayMesh) {
+          if (u > 0.18) {
+            const ru = (u - 0.18) / 0.82
+            const coreY = death.cy + lift
+            let rn = 0
+            for (let i = 0; i < rayDirs.length; i++) {
+              const show = Math.min(1, Math.max(0, ru * 1.4 - (i / rayDirs.length) * 0.45))
+              if (show <= 0.01) continue
+              const len = (death.r * 1.9 + (isKing ? 4.2 : 2.4)) * show * (0.85 + Math.sin(death.elapsed * 26 + i * 1.7) * 0.15)
+              const thick = (0.14 + ru * 0.22) * (0.8 + Math.sin(death.elapsed * 32 + i) * 0.2)
+              rayDir.copy(rayDirs[i]).applyAxisAngle(up, death.elapsed * 0.9)
+              q.setFromUnitVectors(up, rayDir)
+              p.set(death.x + rayDir.x * len * 0.5, coreY + rayDir.y * len * 0.5, death.z + rayDir.z * len * 0.5)
+              rayMesh.setMatrixAt(rn, m4.compose(p, q, s.set(thick, len, thick)))
+              rayMesh.setColorAt(rn, color.set(ru > 0.65 || i % 2 === 0 ? 0xfff6d0 : 0xffd23a))
+              rn++
+            }
+            rayMesh.count = rn
+            if (rn > 0) {
+              rayMesh.instanceMatrix.needsUpdate = true
+              rayMesh.instanceColor!.needsUpdate = true
+            }
+          } else {
+            rayMesh.count = 0
+          }
+        }
+
+        // Detonación final: estalla en trozos de vóxeles, nube de fuego y ondas doradas
+        if (death.elapsed >= death.detonateAt) {
+          death.detonated = true
+          bossMesh.visible = false
+          ctx.foeFlash.value = 0
+          if (rayMesh) rayMesh.count = 0
+          ctx.sound('boom')
+          ctx.shake(1.0)
+          const coreY = death.cy + lift
+          spawnDebris(death.x, coreY, death.z, death.r, isKing)
+          // Destello central cegador
+          spawnFx(death.x, coreY, death.z, 0, 0, 0, death.r * (isKing ? 2.4 : 1.9), 0.34, true)
+          // Esfera de bolas de fuego expansivas
+          const puffs = isKing ? 38 : 28
+          for (let i = 0; i < puffs; i++) {
+            const a = Math.random() * Math.PI * 2
+            const elev = (Math.random() - 0.3) * Math.PI * 0.75
+            const spd = 4.5 + Math.random() * (isKing ? 11 : 8.5)
+            spawnFx(
+              death.x + (Math.random() - 0.5) * death.r * 0.8,
+              coreY + (Math.random() - 0.5) * death.r * 0.8,
+              death.z + (Math.random() - 0.5) * death.r * 0.8,
+              Math.cos(a) * Math.cos(elev) * spd,
+              Math.sin(elev) * spd + 2.5,
+              Math.sin(a) * Math.cos(elev) * spd,
+              1.1 + Math.random() * (isKing ? 1.5 : 1.1),
+              0.7 + Math.random() * 0.65
+            )
+          }
+          // Ondas expansivas inofensivas recorriendo toda la arena
+          shock(death.x, arena.y + 0.05, death.z, 17, arena.r + 4, 0xf8b132, true)
+          shock(death.x, arena.y + 0.05, death.z, 11.5, arena.r + 4, bossHex, true)
+          if (isKing) shock(death.x, arena.y + 0.05, death.z, 7.5, arena.r + 4, 0xff5a1f, true)
+          ctx.burst(death.x - 0.5, coreY, death.z - 0.5, 0xfff6d0, 24)
+          ctx.burst(death.x - 0.5, coreY + 0.8, death.z - 0.5, 0xf8b132, 24)
+          ctx.burst(death.x - 0.5, coreY - 0.4, death.z - 0.5, bossHex, 20)
+        }
+      } else {
+        // Lluvia de chispas doradas tras la explosión
+        death.sparkleT -= dt
+        if (death.sparkleT <= 0) {
+          death.sparkleT = 0.16
+          const a = Math.random() * Math.PI * 2
+          const dist = Math.random() * death.r * 2.2
+          ctx.burst(
+            death.x + Math.cos(a) * dist - 0.5,
+            arena.y + 1 + Math.random() * 4,
+            death.z + Math.sin(a) * dist - 0.5,
+            Math.random() < 0.6 ? 0xf8b132 : bossHex,
+            6
+          )
+        }
+      }
       if (boss.dying <= 0) {
         boss.dying = 0
         bossMesh.visible = false
-        targets.splice(targets.indexOf(bossTarget), 1)
+        if (rayMesh) rayMesh.count = 0
         finish()
       }
       return
@@ -1815,11 +2148,14 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
       time += dt
       if (ended) {
         updateNumbers(dt)
+        updateBossFx(dt)
+        updateWaves(dt)
         return
       }
       cooldown -= dt
       updateBoss(dt)
-      if (bossMesh?.visible) ctx.blob(bossMesh.position.x, bossMesh.position.y - hopY, bossMesh.position.z, 1.9 * bossMesh.scale.x)
+      updateBossFx(dt)
+      if (bossMesh?.visible) ctx.blob(bossMesh.position.x, boss.dying ? arena.y : bossMesh.position.y - hopY, bossMesh.position.z, 1.9 * bossMesh.scale.x)
       updateBeams()
       updateCritters(dt)
       updateGlobe(dt)
