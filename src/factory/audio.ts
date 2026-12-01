@@ -46,9 +46,9 @@ export type Track = 'hub' | 'stage' | 'boss'
 
 // Canción de cada zona; cada jefe tiene siempre la misma según su día
 const SONGS: Record<Track, string[]> = {
-  hub: ['/music/village-at-christmas.mp3'],
-  stage: ['/music/jade-elf-quest.mp3'],
-  boss: ['/music/santas-sleigh-stop.mp3', '/music/boss-battle-hook.mp3'],
+  hub: ['/music/village-at-christmas.ogg'],
+  stage: ['/music/jade-elf-quest.ogg'],
+  boss: ['/music/santas-sleigh-stop.ogg', '/music/boss-battle-hook.ogg'],
 }
 
 // Fanfarria de victoria, homenaje a las de los JRPG: tresillo de metales sobre la tónica,
@@ -86,6 +86,8 @@ export function createAudio(muted: boolean) {
   let quiet = false
   // Un solo elemento para todas las canciones: en iOS basta con desbloquearlo una vez
   let song: HTMLAudioElement | null = null
+  let opus = false
+  const songUrl = (url: string) => (opus ? url : url.replace(/\.ogg$/, '.mp3'))
   let songGain: GainNode
   let songTimer = 0
   let active = true
@@ -139,7 +141,7 @@ export function createAudio(muted: boolean) {
     if (!ctx || !song) return
     const el = song
     const list = SONGS[track]
-    const want = muted || quiet || !active ? '' : list[songDay % list.length]
+    const want = muted || quiet || !active ? '' : songUrl(list[songDay % list.length])
     const current = el.getAttribute('src') ?? ''
     clearTimeout(songTimer)
     if (want && want === current) {
@@ -190,6 +192,7 @@ export function createAudio(muted: boolean) {
       for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
       song = new Audio()
       song.loop = true
+      opus = song.canPlayType('audio/ogg; codecs=opus') !== ''
       songGain = ctx.createGain()
       songGain.gain.value = 0
       ctx.createMediaElementSource(song).connect(songGain).connect(master)
@@ -202,7 +205,7 @@ export function createAudio(muted: boolean) {
       songDay = day
       quiet = false
       // Fases y jefes empiezan su canción desde el principio; la fábrica sigue por donde iba
-      if (next !== 'hub') for (const url of SONGS[next]) songAt.delete(url)
+      if (next !== 'hub') for (const url of SONGS[next]) songAt.delete(songUrl(url))
       syncSong()
     },
     // Calla la música de la fase y toca la fanfarria; el siguiente setTrack la retoma
