@@ -52,8 +52,30 @@ export const GET: APIRoute = async ({ request, url, cookies, redirect }) => {
     const { data, error } = await verifyCodePromise
 
     if (error) {
-      console.error('Error exchanging code for session:', error)
-      return redirect('/registro?error=auth_failed')
+      // Si ya hay sesión (doble clic, o el enlace se abre otra vez después de entrar) no hace falta
+      // mostrar un error
+      const {
+        data: { user },
+      } = await supabase.auth.getUser()
+
+      // Campos sueltos: el objeto de error entero no se ve en los logs del Worker. Nunca el código
+      console.error('[AUTH_CALLBACK_ERROR]', {
+        type: providerType,
+        code: error.code,
+        status: error.status,
+        name: error.name,
+        message: error.message,
+        alreadySignedIn: Boolean(user),
+      })
+
+      if (user) return redirect(safePath)
+
+      // otp_expired: el enlace caducó, ya se usó o se anuló al pedir otro (solo vale el último)
+      return redirect(
+        providerType === 'otp' && error.code === 'otp_expired'
+          ? '/registro?error=link_expired'
+          : '/registro?error=auth_failed'
+      )
     }
 
     if (data.session) {
@@ -61,7 +83,11 @@ export const GET: APIRoute = async ({ request, url, cookies, redirect }) => {
       return redirect(safePath)
     }
   } catch (error) {
-    console.error('Unexpected error in OAuth callback:', error)
+    console.error('[AUTH_CALLBACK_UNEXPECTED_ERROR]', {
+      type: providerType,
+      name: error instanceof Error ? error.name : typeof error,
+      message: error instanceof Error ? error.message : String(error),
+    })
     return redirect(`/registro?error=auth_failed`)
   }
 
