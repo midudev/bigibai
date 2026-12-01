@@ -74,7 +74,7 @@ async function fetchOnlineCount(url: string, force = false): Promise<number | nu
 
   inFlight = (async () => {
     try {
-      const res = await fetch(url, { credentials: 'omit' })
+      const res = await fetch(url, { credentials: 'same-origin' })
       if (!res.ok) return null
       const data = (await res.json()) as { total?: unknown }
       const total = Number(data?.total)
