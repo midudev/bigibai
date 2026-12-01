@@ -82,7 +82,7 @@ const onlineUrl = getFactoryOnlineUrl(import.meta.env.PUBLIC_FACTORY_WS_URL)
         if (variant === 'compact') {
           if (total > 0) {
             if (countEl) countEl.textContent = numberFormatter.format(total)
-            if (labelEl) labelEl.textContent = total === 1 ? 'persona en la fábrica' : 'en la fábrica ahora'
+            if (labelEl) labelEl.textContent = total === 1 ? 'jugador en línea' : 'jugadores en línea'
             node.hidden = false
           } else {
             node.hidden = true
