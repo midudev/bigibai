@@ -43,16 +43,25 @@ const onlineUrl = getFactoryOnlineUrl(import.meta.env.PUBLIC_FACTORY_WS_URL)
     class:list={['factory-online-compact', className]}
     data-factory-online="compact"
     data-online-url={onlineUrl}
-    hidden
+    data-state="idle"
     aria-live="polite"
     aria-atomic="true"
   >
-    <span class="online-beacon" aria-hidden="true">
-      <span class="online-beacon-ring"></span>
-      <span class="online-beacon-core"></span>
+    <span class="online-crew" aria-hidden="true">
+      <span class="online-avatars" data-online-avatars>
+        <span class="voxel-avatar voxel-avatar--gold"></span>
+        <span class="voxel-avatar voxel-avatar--red"></span>
+        <span class="voxel-avatar voxel-avatar--green"></span>
+      </span>
+      <span class="online-beacon">
+        <span class="online-beacon-ring"></span>
+        <span class="online-beacon-core"></span>
+      </span>
     </span>
-    <strong class="online-count" data-online-count>0</strong>
-    <span data-online-label>online ahora</span>
+    <span class="online-copy">
+      <strong class="online-count" data-online-count>0</strong>{' '}
+      <span class="online-label">jugando ahora</span>
+    </span>
   </span>
 )}
 
@@ -79,33 +88,22 @@ const onlineUrl = getFactoryOnlineUrl(import.meta.env.PUBLIC_FACTORY_WS_URL)
       const avatarItems = avatarsEl ? Array.from(avatarsEl.children) as HTMLElement[] : []
 
       const unsub = subscribeFactoryOnline(url, (total) => {
-        if (variant === 'compact') {
-          if (total > 0) {
-            if (countEl) countEl.textContent = numberFormatter.format(total)
-            if (labelEl) labelEl.textContent = total === 1 ? 'jugador en línea' : 'jugadores en línea'
-            node.hidden = false
-          } else {
-            node.hidden = true
-          }
-          return
-        }
-
         if (total > 0) {
           node.dataset.state = 'live'
           if (countEl) {
             countEl.textContent = numberFormatter.format(total)
             countEl.hidden = false
           }
+          avatarItems.forEach((el, index) => {
+            el.hidden = index >= total
+          })
+          if (avatarsEl) avatarsEl.hidden = false
+          if (variant === 'compact') return
           if (labelEl) {
             labelEl.textContent = total === 1 ? 'persona en la fábrica' : 'en la fábrica ahora'
           }
-          if (avatarsEl) {
-            const visibleCount = Math.min(avatarItems.length, total)
-            avatarItems.forEach((el, index) => {
-              el.hidden = index >= visibleCount
-            })
-            avatarsEl.hidden = false
-          }
+        } else if (variant === 'compact') {
+          node.dataset.state = 'empty'
         } else {
           node.dataset.state = 'empty'
           if (countEl) countEl.hidden = true
@@ -301,28 +299,60 @@ const onlineUrl = getFactoryOnlineUrl(import.meta.env.PUBLIC_FACTORY_WS_URL)
     transform: translateX(2px);
   }
 
-  /* Variante compacta para el botón de La Fábrica en la sección del calendario */
+  /* Variante compacta bajo los botones de La Fábrica: reserva su hueco y aparece sin mover nada */
   .factory-online-compact {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
+    gap: 9px;
     width: fit-content;
-    padding: 5px 11px;
-    border-radius: 999px;
-    border: 1px solid color-mix(in srgb, var(--status-success) 38%, var(--border-subtle));
-    background: color-mix(in srgb, var(--surface-inset) 78%, transparent);
+    min-height: 20px;
     color: var(--text-copy);
-    font-size: 12px;
+    font-size: 13px;
     line-height: 1.2;
     white-space: nowrap;
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(-4px);
+    transition:
+      opacity 280ms ease,
+      transform 280ms ease,
+      visibility 0s linear 280ms;
   }
-  .factory-online-compact[hidden] {
-    display: none;
+  .factory-online-compact[data-state='live'] {
+    opacity: 1;
+    visibility: visible;
+    transform: none;
+    transition:
+      opacity 280ms ease,
+      transform 280ms ease;
   }
   .factory-online-compact .online-count {
     color: var(--text-heading);
     font-weight: bold;
     font-variant-numeric: tabular-nums;
+  }
+  .online-crew {
+    position: relative;
+    display: inline-flex;
+    padding-right: 3px;
+  }
+  .online-crew .voxel-avatar {
+    width: 16px;
+    height: 16px;
+  }
+  .online-crew .online-beacon {
+    position: absolute;
+    right: -2px;
+    bottom: -3px;
+    width: 9px;
+    height: 9px;
+  }
+  .online-crew .online-beacon-core {
+    width: 9px;
+    height: 9px;
+    box-shadow:
+      0 0 0 2px var(--surface-inset),
+      0 0 8px #4ade80b8;
   }
 
   @keyframes online-ping {
@@ -340,6 +370,9 @@ const onlineUrl = getFactoryOnlineUrl(import.meta.env.PUBLIC_FACTORY_WS_URL)
   @media (prefers-reduced-motion: reduce) {
     .online-beacon-ring {
       animation: none !important;
+    }
+    .factory-online-compact {
+      transform: none;
     }
   }
 

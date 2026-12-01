@@ -91,7 +91,7 @@ export async function fetchHubRooms(wsUrl: string, signal?: AbortSignal): Promis
     return null
   }
   try {
-    const res = await fetch(url.toString(), { signal })
+    const res = await fetch(url.toString(), { signal, cache: 'no-store' })
     if (!res.ok) return null
     const data = (await res.json()) as Partial<HubRoomsResponse>
     if (!Array.isArray(data.rooms)) return null

@@ -74,7 +74,8 @@ async function fetchOnlineCount(url: string, force = false): Promise<number | nu
 
   inFlight = (async () => {
     try {
-      const res = await fetch(url, { credentials: 'same-origin' })
+      // La zona impone 4 h de caché de navegador; el recuento ya se cachea en sessionStorage
+      const res = await fetch(url, { credentials: 'same-origin', cache: 'no-store' })
       if (!res.ok) return null
       const data = (await res.json()) as { total?: unknown }
       const total = Number(data?.total)
