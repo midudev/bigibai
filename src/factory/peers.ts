@@ -29,7 +29,7 @@ interface SkinGeometries {
 interface PeerVisual {
   id: number
   labelSprite: Sprite
-  labelTex: CanvasTexture
+  labelTex: CanvasTexture | null
   labelMat: SpriteMaterial
   emoteSprite: Sprite
   emoteTex: CanvasTexture | null
@@ -178,8 +178,8 @@ export function createPeersRenderer(opts: {
   }
 
   const createVisual = (peer: RemotePeer): PeerVisual => {
-    const labelTex = makeLabelTexture(peer.name, peer.color)
-    const labelMat = new SpriteMaterial({ map: labelTex, transparent: true, depthTest: true, fog: false })
+    // La textura del nombre se crea bajo demanda la primera vez que el jugador está cerca (< 36 m)
+    const labelMat = new SpriteMaterial({ transparent: true, depthTest: true, fog: false })
     const labelSprite = new Sprite(labelMat)
     labelSprite.scale.set(2.1, 0.4, 1)
     labelSprite.visible = false
@@ -194,7 +194,7 @@ export function createPeersRenderer(opts: {
     return {
       id: peer.id,
       labelSprite,
-      labelTex,
+      labelTex: null,
       labelMat,
       emoteSprite,
       emoteTex: null,
@@ -216,7 +216,7 @@ export function createPeersRenderer(opts: {
   const destroyVisual = (visual: PeerVisual) => {
     group.remove(visual.labelSprite)
     group.remove(visual.emoteSprite)
-    visual.labelTex.dispose()
+    visual.labelTex?.dispose()
     visual.labelMat.dispose()
     visual.emoteMat.dispose()
   }
@@ -238,11 +238,11 @@ export function createPeersRenderer(opts: {
       if (existing.name !== peer.name || existing.color !== peer.color) {
         existing.name = peer.name
         existing.color = peer.color
-        existing.labelTex.dispose()
-        existing.labelTex = makeLabelTexture(peer.name, peer.color)
-        const hadMap = existing.labelMat.map !== null
-        existing.labelMat.map = existing.labelTex
-        if (!hadMap) existing.labelMat.needsUpdate = true
+        if (existing.labelTex) {
+          existing.labelTex.dispose()
+          existing.labelTex = null
+          existing.labelMat.map = null
+        }
       }
     }
   }
@@ -378,13 +378,19 @@ export function createPeersRenderer(opts: {
       const near =
         !camPos ||
         (visual.x - camPos.x) * (visual.x - camPos.x) + (visual.z - camPos.z) * (visual.z - camPos.z) < LABEL_DIST_SQ
+      if (near && !visual.labelTex) {
+        visual.labelTex = makeLabelTexture(visual.name, visual.color)
+        visual.labelMat.map = visual.labelTex
+        visual.labelMat.needsUpdate = true
+      }
       visual.labelSprite.visible = near
-      if (near) visual.labelSprite.position.set(visual.x, wy + 2.22, visual.z)
+      if (near) {
+        visual.labelSprite.position.set(visual.x, wy + 2.22, visual.z)
+        addBlob(visual.x, visual.y, visual.z, 0.42)
+      }
       const showEmote = near && visual.emoteTimer > 0 && visual.emote !== null
       visual.emoteSprite.visible = showEmote
       if (showEmote) visual.emoteSprite.position.set(visual.x, wy + 2.7 + emoteBob, visual.z)
-
-      addBlob(visual.x, visual.y, visual.z, 0.42)
       count++
     }
 

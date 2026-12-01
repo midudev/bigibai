@@ -357,6 +357,17 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
             <span>Color de bufanda</span>
             <div class="room-colors" data-room-colors role="radiogroup" aria-label="Color de jugador"></div>
           </div>
+          <div class="room-field" data-room-list-wrap>
+            <div class="room-list-head">
+              <span>Salas públicas <b class="room-total-badge" data-room-total></b></span>
+              <button type="button" class="pixel-btn room-refresh-btn" data-room-refresh title="Actualizar salas">
+                Actualizar
+              </button>
+            </div>
+            <div class="room-list" data-room-list role="list" aria-live="polite">
+              <p class="room-list-empty">Cargando salas…</p>
+            </div>
+          </div>
           <label class="room-field">
             <span>Sala privada (opcional)</span>
             <div class="room-code-row">
@@ -1931,6 +1942,78 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     outline: 3px solid #ffd24a;
     outline-offset: 2px;
   }
+  .room-list-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .room-total-badge {
+    color: #ffd24a;
+    font-weight: normal;
+  }
+  .room-refresh-btn {
+    min-height: 28px;
+    padding: 4px 8px;
+    font-size: 8px;
+  }
+  .room-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    max-height: 168px;
+    overflow-y: auto;
+    padding: 6px;
+    border: 3px solid #000;
+    background: #071230;
+  }
+  .room-list-empty {
+    grid-column: 1 / -1;
+    margin: 4px 0;
+    color: #93a7d6;
+    font-size: 8px;
+    text-align: center;
+  }
+  .room-list :global(.room-item) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    min-height: 34px;
+    padding: 6px 8px;
+    border: 3px solid #000;
+    background: #1b2f63;
+    color: #fff;
+    font: inherit;
+    font-size: 8px;
+    text-align: left;
+    cursor: pointer;
+    box-shadow: inset 2px 2px 0 #ffffff33, inset -2px -2px 0 #0006;
+  }
+  .room-list :global(.room-item:hover:not(:disabled)) {
+    background: #284691;
+  }
+  .room-list :global(.room-item.is-current) {
+    border-color: #ffd24a;
+    background: #234785;
+  }
+  .room-list :global(.room-item.is-full) {
+    opacity: 0.6;
+    cursor: not-allowed;
+    background: #1a2138;
+  }
+  .room-list :global(.room-item-count) {
+    color: #6ee7b7;
+    white-space: nowrap;
+  }
+  .room-list :global(.room-item.is-full .room-item-count) {
+    color: #ff7b84;
+  }
+  @media (max-width: 420px) {
+    .room-list {
+      grid-template-columns: 1fr;
+    }
+  }
   @media (pointer: coarse), (hover: none) {
     .room-field input {
       font-size: 16px;
@@ -1965,9 +2048,11 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
   import {
     createFactoryHubClient,
     EMOTES,
+    fetchHubRooms,
     PEER_COLORS,
     type EmoteId,
     type FactoryHubClient,
+    type HubRoomInfo,
     type HubState,
   } from '@/factory/multiplayer'
 
@@ -2799,8 +2884,11 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     } else if ('roomCopy' in data) {
       const state = hub?.getState()
       const url = new URL(location.href)
-      if (state && !state.isPublic) url.searchParams.set('sala', state.label)
-      else url.searchParams.delete('sala')
+      if (state && state.status === 'online') {
+        url.searchParams.set('sala', state.isPublic ? state.room : state.label)
+      } else {
+        url.searchParams.delete('sala')
+      }
       navigator.clipboard?.writeText(url.toString()).then(
         () => say('Enlace de la sala copiado', 'checkpoint'),
         () => say(url.toString())
@@ -2810,6 +2898,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
       saveJson(HUB_KEY, hubPrefs)
       hub?.disconnect()
       say('Has salido del hub multijugador')
+      if (!roomModal.hidden) window.setTimeout(() => void refreshRoomList(false), 300)
     } else if ('emoteToggle' in data) {
       const open = emotesWrap.classList.toggle('is-open')
       emoteToggle.setAttribute('aria-expanded', String(open))
@@ -2837,11 +2926,20 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
   const roomStatusText = $('[data-room-status]')
   const roomCopyBtn = $('[data-room-copy]')
   const roomDisconnectBtn = $('[data-room-disconnect]')
+  const roomListWrap = $('[data-room-list-wrap]')
+  const roomListEl = $('[data-room-list]')
+  const roomTotalBadge = $('[data-room-total]')
+  const roomRefreshBtn = $<HTMLButtonElement>('[data-room-refresh]')
+  const onlinePill = $('[data-room-open]')
   const onlineDot = $('[data-online-dot]')
   const onlineText = $('[data-online-text]')
 
   const params = new URLSearchParams(location.search)
-  const urlRoom = (params.get('sala') ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12)
+  const rawUrlRoom = (params.get('sala') ?? '').trim()
+  const urlPublicMatch = /^hub-(\d+)$/i.exec(rawUrlRoom)
+  const urlRoom = urlPublicMatch
+    ? `hub-${Number(urlPublicMatch[1])}`
+    : rawUrlRoom.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12)
   const wsUrl = params.get('ws') || root.dataset.wsUrl || ''
 
   const savedHub = readJson<{ color?: number; room?: string; enabled?: boolean }>(HUB_KEY, {})
@@ -2849,12 +2947,17 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     color: Number.isInteger(savedHub.color) && savedHub.color! >= 0 && savedHub.color! < PEER_COLORS.length
       ? savedHub.color!
       : Math.floor(Math.random() * PEER_COLORS.length),
-    room: urlRoom || (savedHub.room ?? ''),
+    room: urlPublicMatch ? '' : urlRoom || (savedHub.room ?? ''),
+    initialRoom: urlRoom || (savedHub.room ?? ''),
     enabled: urlRoom ? true : (savedHub.enabled ?? Boolean(wsUrl)),
   }
   let selectedColor = hubPrefs.color
   let hub: FactoryHubClient | null = null
   let lastEmoteAt = 0
+  let knownGlobalTotal = 0
+  let cachedRooms: HubRoomInfo[] = []
+  let roomsRefreshTimer = 0
+  let roomsAbort: AbortController | null = null
 
   const renderColorSwatches = () => {
     roomColorsBox.replaceChildren(
@@ -2876,29 +2979,130 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     )
   }
 
+  const renderRoomList = (rooms: HubRoomInfo[], loading = false) => {
+    const current = hub?.getState()
+    if (!wsUrl) {
+      roomListWrap.hidden = true
+      return
+    }
+    roomListWrap.hidden = false
+    const totalShown = Math.max(knownGlobalTotal, current?.total ?? 0, current?.status === 'online' ? current.count : 0)
+    roomTotalBadge.textContent = totalShown > 0 ? `· ${totalShown} en línea` : ''
+
+    if (loading && !rooms.length) {
+      const p = document.createElement('p')
+      p.className = 'room-list-empty'
+      p.textContent = 'Cargando salas…'
+      roomListEl.replaceChildren(p)
+      return
+    }
+
+    if (!rooms.length) {
+      const p = document.createElement('p')
+      p.className = 'room-list-empty'
+      p.textContent = 'No se pudieron cargar las salas.'
+      roomListEl.replaceChildren(p)
+      return
+    }
+
+    roomListEl.replaceChildren(
+      ...rooms.map((r) => {
+        const isCurrent = current?.status === 'online' && current.room === r.id
+        const isFull = r.count >= r.max && !isCurrent
+        const btn = document.createElement('button')
+        btn.type = 'button'
+        btn.className = `room-item${isCurrent ? ' is-current' : ''}${isFull ? ' is-full' : ''}`
+        btn.disabled = isFull
+        btn.setAttribute('role', 'listitem')
+        btn.title = isCurrent
+          ? `Estás en ${r.label} (${r.count}/${r.max})`
+          : isFull
+            ? `${r.label} llena (${r.count}/${r.max})`
+            : `Entrar en ${r.label} (${r.count}/${r.max})`
+
+        const nameSpan = document.createElement('span')
+        nameSpan.textContent = isCurrent ? `${r.label} ★` : r.label
+
+        const countSpan = document.createElement('span')
+        countSpan.className = 'room-item-count'
+        countSpan.textContent = isFull ? `${r.count}/${r.max}` : `${r.count}/${r.max}`
+
+        btn.append(nameSpan, countSpan)
+        btn.addEventListener('click', () => {
+          if (isFull) return
+          hubPrefs.color = selectedColor
+          hubPrefs.room = ''
+          hubPrefs.enabled = true
+          saveJson(HUB_KEY, hubPrefs)
+          roomCodeInput.value = ''
+          if (!isCurrent) {
+            hub?.connect({ room: r.id, color: selectedColor })
+          } else {
+            hub?.updateColor(selectedColor)
+          }
+          closeRoomModal()
+          resume()
+        })
+        return btn
+      })
+    )
+  }
+
+  const refreshRoomList = async (showLoading = false) => {
+    if (!wsUrl) return
+    if (showLoading) renderRoomList(cachedRooms, true)
+    roomsAbort?.abort()
+    roomsAbort = new AbortController()
+    roomRefreshBtn.disabled = true
+    const data = await fetchHubRooms(wsUrl, roomsAbort.signal)
+    roomRefreshBtn.disabled = false
+    if (!data) {
+      if (!cachedRooms.length) renderRoomList([], false)
+      return
+    }
+    knownGlobalTotal = data.total
+    cachedRooms = data.rooms
+    if (hub) paintHubState(hub.getState())
+    renderRoomList(cachedRooms, false)
+  }
+
+  roomRefreshBtn.addEventListener('click', () => {
+    void refreshRoomList(true)
+  })
+
   const paintHubState = (state: HubState) => {
     onlineDot.classList.toggle('is-online', state.status === 'online')
     onlineDot.classList.toggle('is-connecting', state.status === 'connecting')
     roomAlias.hidden = !state.selfName
     if (state.selfName) roomSelfName.textContent = state.selfName
+    if (state.total > 0) knownGlobalTotal = state.total
+    const totalOnline = state.status === 'online' ? Math.max(state.total, knownGlobalTotal, state.count) : knownGlobalTotal
+
     if (state.status === 'online') {
-      onlineText.textContent = state.isPublic ? `${state.count} online` : `${state.label} (${state.count})`
-      roomStatusText.textContent = `Conectado · ${state.label} · ${state.count}/${state.max} jugadores`
+      onlineText.textContent = state.isPublic
+        ? `${totalOnline} online`
+        : `${state.label} (${state.count}) · ${totalOnline} online`
+      onlinePill.title = `${totalOnline} jugadores online en total · ${state.label}: ${state.count}/${state.max}`
+      roomStatusText.textContent = `Conectado · ${state.label} (${state.count}/${state.max}) · ${totalOnline} online en total`
       roomCopyBtn.hidden = false
       roomDisconnectBtn.hidden = false
     } else if (state.status === 'connecting') {
-      onlineText.textContent = 'Conectando…'
+      onlineText.textContent = totalOnline > 0 ? `${totalOnline} online` : 'Conectando…'
+      onlinePill.title = totalOnline > 0 ? `${totalOnline} jugadores online · Conectando…` : 'Conectando con la sala…'
       roomStatusText.textContent = 'Conectando con la sala…'
       roomCopyBtn.hidden = true
       roomDisconnectBtn.hidden = false
     } else {
-      onlineText.textContent = 'Solo'
+      onlineText.textContent = totalOnline > 0 ? `Solo · ${totalOnline} online` : 'Solo'
+      onlinePill.title = totalOnline > 0 ? `${totalOnline} jugadores online en la fábrica` : 'Abrir sala multijugador'
       roomStatusText.textContent = wsUrl
-        ? `${state.label} · Modo en solitario`
+        ? `${state.label} · Modo en solitario${totalOnline > 0 ? ` · ${totalOnline} online` : ''}`
         : 'Servidor multijugador no configurado (modo en solitario)'
       roomCopyBtn.hidden = true
       roomDisconnectBtn.hidden = true
     }
+
+    if (!roomModal.hidden) renderRoomList(cachedRooms, false)
   }
 
   const openRoomModal = () => {
@@ -2909,11 +3113,22 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     root.classList.add('has-room')
     setPaused(true)
     factory?.release()
+    void refreshRoomList(true)
+    if (roomsRefreshTimer) window.clearInterval(roomsRefreshTimer)
+    roomsRefreshTimer = window.setInterval(() => {
+      if (!roomModal.hidden && !document.hidden) void refreshRoomList(false)
+    }, 8000)
   }
 
   const closeRoomModal = () => {
     roomModal.hidden = true
     root.classList.remove('has-room')
+    if (roomsRefreshTimer) {
+      window.clearInterval(roomsRefreshTimer)
+      roomsRefreshTimer = 0
+    }
+    roomsAbort?.abort()
+    roomsAbort = null
   }
 
   const triggerEmote = (emote: EmoteId) => {
@@ -2938,7 +3153,15 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
       say('Falta configurar PUBLIC_FACTORY_WS_URL o levantar bun run dev:hub')
       return
     }
-    hub?.connect({ room: cleanCode || 'public', color: selectedColor })
+    const current = hub?.getState()
+    const sameRoom =
+      current?.status === 'online' &&
+      ((cleanCode === '' && current.isPublic) || (!current.isPublic && cleanCode === current.label))
+    if (sameRoom) {
+      hub?.updateColor(selectedColor)
+    } else {
+      hub?.connect({ room: cleanCode || 'public', color: selectedColor })
+    }
     closeRoomModal()
     resume()
   })
@@ -3121,7 +3344,9 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
       })
       paintHubState(hub.getState())
       if (hubPrefs.enabled && wsUrl) {
-        hub.connect({ room: hubPrefs.room || 'public', color: hubPrefs.color })
+        hub.connect({ room: hubPrefs.initialRoom || 'public', color: hubPrefs.color })
+      } else if (wsUrl) {
+        void refreshRoomList(false)
       }
       window.addEventListener('pagehide', () => hub?.dispose())
       if (import.meta.env.DEV) Object.assign(window, { factory, audio, celebrate, hub, openPrize })

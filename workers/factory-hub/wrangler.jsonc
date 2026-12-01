@@ -31,6 +31,10 @@
       {
         "name": "CONNECT_GUARD",
         "class_name": "ConnectGuard"
+      },
+      {
+        "name": "HUB_DIRECTORY",
+        "class_name": "HubDirectory"
       }
     ]
   },
@@ -42,6 +46,10 @@
     {
       "tag": "v2",
       "new_sqlite_classes": ["ConnectGuard"]
+    },
+    {
+      "tag": "v3",
+      "new_sqlite_classes": ["HubDirectory"]
     }
   ]
 }

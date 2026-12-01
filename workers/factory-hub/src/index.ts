@@ -14,6 +14,10 @@ const FLAG_STAGE = 4
 const IDLE_REAP_MS = 120_000
 const SHARD_DECAY_MS = 60_000
 const MAX_SHARD_PROBES = 16
+const DIRECTORY_CACHE_MS = 3_000
+const DIRECTORY_STALE_MS = 90_000
+const REPORT_THROTTLE_MS = 4_000
+const STATS_REFRESH_MS = 15_000
 // El cliente manda ~7 poses/s (10 en pestañas previas): por encima de esto es un script inundando la sala
 const MAX_MESSAGES_PER_SECOND = 40
 // Una misma IP no puede llenar una sala pública con bots; el resto de sus conexiones van a otra sala
@@ -70,6 +74,7 @@ const NAME_ADJS = [
 interface Env {
   FACTORY_ROOM: DurableObjectNamespace
   CONNECT_GUARD: DurableObjectNamespace
+  HUB_DIRECTORY: DurableObjectNamespace
   CONNECT_LIMITER: { limit(options: { key: string }): Promise<{ success: boolean }> }
   ALLOWED_ORIGINS?: string
 }
@@ -88,6 +93,7 @@ interface HibernatingWebSocket extends WebSocket {
 interface DurableObjectState {
   acceptWebSocket(ws: WebSocket, tags?: string[]): void
   getWebSockets(tag?: string): HibernatingWebSocket[]
+  waitUntil(promise: Promise<unknown>): void
 }
 
 declare class WebSocketPair {
@@ -112,6 +118,7 @@ interface PeerAttachment {
   lastEmoteAt: number
   lastProfileAt?: number
   batch?: boolean
+  roomId?: string
 }
 
 function randomSafeName(usedNames: Set<string>): string {
@@ -162,9 +169,49 @@ function parseRoom(raw: string | null): ParsedRoom {
   return { id: 'hub-1', label: 'Pública 1', isPublic: true, shard: 1, auto: true }
 }
 
-// Pista por isolate del shard público activo para evitar que cada visita recorra hub-1..hub-N
+interface HubRoomSummary {
+  id: string
+  shard: number
+  label: string
+  count: number
+  max: number
+}
+
+interface DirectorySnapshot {
+  total: number
+  maxPlayers: number
+  maxShards: number
+  suggestedShard: number
+  rooms: HubRoomSummary[]
+}
+
+// Pista por isolate del shard público activo y caché corta del directorio global
 let activePublicShard = 1
 let activeShardResetAt = 0
+let cachedDirectory: DirectorySnapshot | null = null
+let cachedDirectoryAt = 0
+
+async function getDirectorySnapshot(env: Env, force = false): Promise<DirectorySnapshot | null> {
+  const now = Date.now()
+  if (!force && cachedDirectory && now - cachedDirectoryAt < DIRECTORY_CACHE_MS) {
+    return cachedDirectory
+  }
+  try {
+    const dir = env.HUB_DIRECTORY.get(env.HUB_DIRECTORY.idFromName('global'))
+    const res = await dir.fetch(new Request('https://directory/rooms'))
+    if (!res.ok) return cachedDirectory
+    const data = (await res.json()) as DirectorySnapshot
+    cachedDirectory = data
+    cachedDirectoryAt = now
+    if (data.suggestedShard >= 1 && data.suggestedShard <= MAX_PUBLIC_SHARDS) {
+      activePublicShard = data.suggestedShard
+      activeShardResetAt = now
+    }
+    return data
+  } catch {
+    return cachedDirectory
+  }
+}
 
 function rejectAllFull(): Response {
   const pair = new WebSocketPair()
@@ -189,9 +236,10 @@ function forwardToRoom(request: Request, env: Env, room: ParsedRoom, ip: string)
 }
 
 async function assignPublicRoom(request: Request, env: Env, ip: string): Promise<Response> {
+  const dir = await getDirectorySnapshot(env)
   const now = Date.now()
-  let startShard = activePublicShard
-  if (activePublicShard > 1 && now - activeShardResetAt >= SHARD_DECAY_MS) {
+  let startShard = dir?.suggestedShard ?? activePublicShard
+  if (!dir && activePublicShard > 1 && now - activeShardResetAt >= SHARD_DECAY_MS) {
     activeShardResetAt = now
     startShard = 1
   } else if (activeShardResetAt === 0) {
@@ -228,6 +276,7 @@ async function assignPublicRoom(request: Request, env: Env, ip: string): Promise
       skippedByIp = true
       shard = shard < MAX_PUBLIC_SHARDS ? shard + 1 : 1
     } else {
+      cachedDirectoryAt = 0
       fullByPlayers++
       const step = fullByPlayers <= 4 ? 1 : Math.min(8, 1 << (fullByPlayers - 4))
       let next = shard + step
@@ -280,6 +329,27 @@ export default {
       })
     }
 
+    if (url.pathname === '/rooms' || url.pathname === '/factory-hub/rooms') {
+      const origin = request.headers.get('Origin')
+      if (origin && !isOriginAllowed(request, env)) {
+        return new Response('Forbidden origin', { status: 403 })
+      }
+      const snapshot = (await getDirectorySnapshot(env)) ?? {
+        total: 0,
+        maxPlayers: MAX_PLAYERS,
+        maxShards: MAX_PUBLIC_SHARDS,
+        suggestedShard: 1,
+        rooms: [{ id: 'hub-1', shard: 1, label: 'Pública 1', count: 0, max: MAX_PLAYERS }],
+      }
+      const headers: Record<string, string> = {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'public, max-age=3',
+      }
+      if (origin) headers['access-control-allow-origin'] = origin
+      else if (!env.ALLOWED_ORIGINS || env.ALLOWED_ORIGINS.includes('*')) headers['access-control-allow-origin'] = '*'
+      return new Response(JSON.stringify(snapshot), { headers })
+    }
+
     if (url.pathname !== '/ws' && url.pathname !== '/factory-hub/ws') {
       return new Response('Not found', { status: 404 })
     }
@@ -305,20 +375,41 @@ export default {
   },
 }
 
+function round2(n: number): number {
+  return Math.round(n * 100) / 100
+}
+
 export class FactoryRoom {
   private ctx: DurableObjectState
-  // Caché en memoria de los peers activos para evitar deserialize/serializeAttachment en cada pose (10 Hz)
+  private env: Env
+  // Caché en memoria de los peers activos para evitar deserialize/serializeAttachment en cada pose
   private peersCache = new Map<HibernatingWebSocket, PeerAttachment>()
   private lastPersisted = new Map<HibernatingWebSocket, number>()
   private messageWindows = new Map<HibernatingWebSocket, { start: number; count: number }>()
   private hydrated = false
   private poseOut = new ArrayBuffer(22)
   private poseOutView = new DataView(this.poseOut)
+  private batchBuf = new ArrayBuffer(2 + MAX_PLAYERS * POSE_ENTRY_BYTES)
+  private batchView = new DataView(this.batchBuf)
   private dirtyPoses = new Set<PeerAttachment>()
   private flushTimer: ReturnType<typeof setTimeout> | null = null
+  private roomId = ''
+  private isPublic = true
+  private shard = 0
+  private globalTotal = 0
+  private lastReportedAt = 0
+  private lastReportedCount = -1
+  private reportTimer: ReturnType<typeof setTimeout> | null = null
 
-  constructor(ctx: DurableObjectState) {
+  constructor(ctx: DurableObjectState, env: Env) {
     this.ctx = ctx
+    this.env = env
+  }
+
+  private setRoomMeta(roomId: string, isPublic: boolean, shard: number) {
+    this.roomId = roomId
+    this.isPublic = isPublic
+    this.shard = shard
   }
 
   private ensureHydrated() {
@@ -326,8 +417,65 @@ export class FactoryRoom {
     this.hydrated = true
     for (const ws of this.ctx.getWebSockets()) {
       const data = ws.deserializeAttachment() as PeerAttachment | null
-      if (data && typeof data.id === 'number') this.peersCache.set(ws, data)
+      if (data && typeof data.id === 'number') {
+        this.peersCache.set(ws, data)
+        if (!this.roomId && data.roomId) {
+          const isPublic = data.roomId.startsWith('hub-')
+          const shard = isPublic ? Number(data.roomId.slice(4)) || 0 : 0
+          this.setRoomMeta(data.roomId, isPublic, shard)
+        }
+      }
     }
+  }
+
+  private scheduleDirectoryReport(immediate = false) {
+    if (!this.roomId) return
+    if (immediate) {
+      if (this.reportTimer) {
+        clearTimeout(this.reportTimer)
+        this.reportTimer = null
+      }
+      this.ctx.waitUntil(this.reportDirectory())
+      return
+    }
+    if (this.reportTimer) return
+    this.reportTimer = setTimeout(() => {
+      this.reportTimer = null
+      this.ctx.waitUntil(this.reportDirectory())
+    }, REPORT_THROTTLE_MS)
+  }
+
+  private async reportDirectory() {
+    if (!this.roomId) return
+    const count = this.peersCache.size
+    this.lastReportedAt = Date.now()
+    this.lastReportedCount = count
+    try {
+      const dir = this.env.HUB_DIRECTORY.get(this.env.HUB_DIRECTORY.idFromName('global'))
+      const res = await dir.fetch(
+        new Request('https://directory/report', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            roomId: this.roomId,
+            isPublic: this.isPublic,
+            shard: this.shard,
+            count,
+          }),
+        })
+      )
+      if (!res.ok) return
+      const payload = (await res.json()) as { total?: number }
+      if (typeof payload.total === 'number') {
+        const nextTotal = Math.max(payload.total, this.peersCache.size)
+        if (nextTotal !== this.globalTotal) {
+          this.globalTotal = nextTotal
+          if (this.peersCache.size > 0) {
+            this.broadcast(JSON.stringify({ t: 'stats', total: this.globalTotal }))
+          }
+        }
+      }
+    } catch {}
   }
 
   // Tras hidratar, todos los sockets aceptados están en la caché: uno que no está ya se ha ido
@@ -397,6 +545,7 @@ export class FactoryRoom {
     const shard = Number(url.searchParams.get('shard') || '1')
     const auto = url.searchParams.get('auto') === '1'
     const ip = url.searchParams.get('ip') || 'unknown'
+    this.setRoomMeta(roomId, isPublic, shard)
 
     const now = Date.now()
     let existing = this.getPeers()
@@ -409,6 +558,9 @@ export class FactoryRoom {
 
     if (existing.length >= MAX_PLAYERS || sameIp >= MAX_PEERS_PER_IP) {
       if (auto) {
+        if (existing.length >= MAX_PLAYERS && now - this.lastReportedAt >= REPORT_THROTTLE_MS) {
+          this.scheduleDirectoryReport(true)
+        }
         return new Response(null, {
           status: 409,
           headers: { 'x-full-reason': existing.length >= MAX_PLAYERS ? 'players' : 'ip' },
@@ -447,6 +599,7 @@ export class FactoryRoom {
       lastSeenAt: now,
       lastEmoteAt: 0,
       batch: url.searchParams.get('v') === '2',
+      roomId,
     }
 
     this.ctx.acceptWebSocket(server)
@@ -454,7 +607,11 @@ export class FactoryRoom {
     this.peersCache.set(server, peer)
     this.lastPersisted.set(server, now)
 
-    // Bienvenida al recién llegado con la lista de jugadores actuales
+    const nextCount = this.peersCache.size
+    const optimisticTotal = Math.max(this.globalTotal + (this.globalTotal > 0 ? 1 : 0), nextCount)
+    this.globalTotal = optimisticTotal
+
+    // Bienvenida al recién llegado con la lista de jugadores actuales (coordenadas redondeadas a 2 decimales)
     server.send(
       JSON.stringify({
         t: 'welcome',
@@ -464,15 +621,16 @@ export class FactoryRoom {
         label: roomLabel,
         isPublic,
         max: MAX_PLAYERS,
+        total: optimisticTotal,
         peers: existing.map(({ data }) => ({
           id: data.id,
           name: data.name,
           color: data.color,
-          x: data.x,
-          y: data.y,
-          z: data.z,
-          yaw: data.yaw,
-          pitch: data.pitch,
+          x: round2(data.x),
+          y: round2(data.y),
+          z: round2(data.z),
+          yaw: round2(data.yaw),
+          pitch: round2(data.pitch),
           speed: data.speed,
           flags: data.flags,
         })),
@@ -499,6 +657,10 @@ export class FactoryRoom {
       server
     )
 
+    // Reportar inmediatamente al directorio si es el primer jugador, llena la sala o nunca se ha reportado
+    const urgent = nextCount === 1 || nextCount >= MAX_PLAYERS || this.lastReportedCount < 0
+    this.scheduleDirectoryReport(urgent)
+
     return new Response(null, { status: 101, webSocket: client } as ResponseInit & { webSocket: WebSocket })
   }
 
@@ -509,6 +671,9 @@ export class FactoryRoom {
     const now = Date.now()
     if (this.isFlooding(ws, now)) return this.kick(ws, 1008, 'Too many messages')
     peer.lastSeenAt = now
+    if (now - this.lastReportedAt >= STATS_REFRESH_MS) {
+      this.scheduleDirectoryReport(true)
+    }
 
     // Trama binaria de posición (20 bytes cliente -> 22 bytes servidor o lote v2)
     if (message instanceof ArrayBuffer) {
@@ -627,13 +792,15 @@ export class FactoryRoom {
     }
   }
 
-  private encodeBatch(list: Iterable<PeerAttachment>, count: number): ArrayBuffer {
-    const frame = new ArrayBuffer(2 + count * POSE_ENTRY_BYTES)
-    const view = new DataView(frame)
+  private encodeBatch(list: Iterable<PeerAttachment>, count: number): Uint8Array<ArrayBuffer> {
+    const capped = Math.min(count, MAX_PLAYERS)
+    const view = this.batchView
     view.setUint8(0, 2)
-    view.setUint8(1, count)
+    view.setUint8(1, capped)
     let offset = 2
+    let written = 0
     for (const peer of list) {
+      if (written >= capped) break
       view.setUint16(offset, peer.id, true)
       view.setUint8(offset + 2, peer.flags)
       view.setUint8(offset + 3, peer.speed)
@@ -643,8 +810,9 @@ export class FactoryRoom {
       view.setInt16(offset + 16, Math.round((peer.yaw / Math.PI) * 32767), true)
       view.setInt16(offset + 18, Math.round((peer.pitch / (Math.PI / 2)) * 32767), true)
       offset += POSE_ENTRY_BYTES
+      written++
     }
-    return frame
+    return new Uint8Array(this.batchBuf, 0, 2 + written * POSE_ENTRY_BYTES)
   }
 
   private sendRoomSnapshot(targetWs: HibernatingWebSocket, self: PeerAttachment) {
@@ -689,7 +857,7 @@ export class FactoryRoom {
     }
   }
 
-  private send(ws: HibernatingWebSocket, payload: string | ArrayBuffer) {
+  private send(ws: HibernatingWebSocket, payload: string | ArrayBuffer | Uint8Array<ArrayBuffer>) {
     try {
       ws.send(payload)
     } catch {
@@ -710,12 +878,128 @@ export class FactoryRoom {
 
   private removePeer(ws: HibernatingWebSocket) {
     const peer = this.getPeer(ws)
+    const prevCount = this.peersCache.size
     this.peersCache.delete(ws)
     this.lastPersisted.delete(ws)
     this.messageWindows.delete(ws)
     if (!peer) return
     this.dirtyPoses.delete(peer)
     this.broadcast(JSON.stringify({ t: 'leave', id: peer.id }), ws)
+    const nextCount = this.peersCache.size
+    const urgent = nextCount === 0 || (prevCount >= MAX_PLAYERS && nextCount < MAX_PLAYERS)
+    this.scheduleDirectoryReport(urgent)
+  }
+}
+
+// Directorio global ligero en memoria: lleva el conteo de cada sala activa para enrutar en O(1),
+// mostrar el total global de jugadores online y listar las salas públicas en el modal SALAS
+export class HubDirectory {
+  private rooms = new Map<string, { isPublic: boolean; shard: number; count: number; updatedAt: number }>()
+
+  private prune(now: number) {
+    for (const [id, entry] of this.rooms) {
+      if (entry.count <= 0 || now - entry.updatedAt > DIRECTORY_STALE_MS) {
+        this.rooms.delete(id)
+      }
+    }
+  }
+
+  private totalCount(): number {
+    let total = 0
+    for (const entry of this.rooms.values()) total += entry.count
+    return total
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url)
+    const now = Date.now()
+
+    if (request.method === 'POST' && url.pathname === '/report') {
+      try {
+        const body = (await request.json()) as {
+          roomId?: string
+          isPublic?: boolean
+          shard?: number
+          count?: number
+        }
+        if (typeof body.roomId === 'string' && body.roomId) {
+          const count = Math.max(0, Math.min(MAX_PLAYERS, Number(body.count) || 0))
+          if (count === 0) {
+            this.rooms.delete(body.roomId)
+          } else {
+            this.rooms.set(body.roomId, {
+              isPublic: Boolean(body.isPublic),
+              shard: Number(body.shard) || 0,
+              count,
+              updatedAt: now,
+            })
+          }
+        }
+      } catch {}
+      this.prune(now)
+      return new Response(JSON.stringify({ total: this.totalCount() }), {
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+
+    this.prune(now)
+    const byShard = new Map<number, number>()
+    let maxActiveShard = 0
+    for (const entry of this.rooms.values()) {
+      if (entry.isPublic && entry.shard >= 1 && entry.shard <= MAX_PUBLIC_SHARDS) {
+        byShard.set(entry.shard, entry.count)
+        if (entry.shard > maxActiveShard) maxActiveShard = entry.shard
+      }
+    }
+
+    let suggestedShard = 1
+    for (let s = 1; s <= MAX_PUBLIC_SHARDS; s++) {
+      if ((byShard.get(s) ?? 0) < MAX_PLAYERS) {
+        suggestedShard = s
+        break
+      }
+    }
+
+    const rooms: HubRoomSummary[] = []
+    let hasOpenRoom = false
+    for (let s = 1; s <= maxActiveShard; s++) {
+      const count = byShard.get(s) ?? 0
+      if (count === 0) continue
+      if (count < MAX_PLAYERS) hasOpenRoom = true
+      rooms.push({
+        id: `hub-${s}`,
+        shard: s,
+        label: `Pública ${s}`,
+        count,
+        max: MAX_PLAYERS,
+      })
+    }
+
+    // Siempre ofrecer al menos una sala pública disponible para poder entrar
+    if (!hasOpenRoom) {
+      const alreadyListed = rooms.some((r) => r.shard === suggestedShard)
+      if (!alreadyListed && (byShard.get(suggestedShard) ?? 0) < MAX_PLAYERS) {
+        rooms.push({
+          id: `hub-${suggestedShard}`,
+          shard: suggestedShard,
+          label: `Pública ${suggestedShard}`,
+          count: 0,
+          max: MAX_PLAYERS,
+        })
+        rooms.sort((a, b) => a.shard - b.shard)
+      }
+    }
+
+    const snapshot: DirectorySnapshot = {
+      total: this.totalCount(),
+      maxPlayers: MAX_PLAYERS,
+      maxShards: MAX_PUBLIC_SHARDS,
+      suggestedShard,
+      rooms,
+    }
+    return new Response(JSON.stringify(snapshot), {
+      headers: { 'content-type': 'application/json' },
+    })
   }
 }
 

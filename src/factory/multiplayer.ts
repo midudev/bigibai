@@ -50,15 +50,67 @@ export interface RemotePeer {
   emoteAt: number
 }
 
+export interface HubRoomInfo {
+  id: string
+  shard: number
+  label: string
+  count: number
+  max: number
+}
+
+export interface HubRoomsResponse {
+  total: number
+  maxPlayers: number
+  maxShards: number
+  suggestedShard: number
+  rooms: HubRoomInfo[]
+}
+
 export interface HubState {
   status: HubStatus
   room: string
   label: string
   isPublic: boolean
   count: number
+  total: number
   max: number
   selfId: number
   selfName: string
+}
+
+export async function fetchHubRooms(wsUrl: string, signal?: AbortSignal): Promise<HubRoomsResponse | null> {
+  if (!wsUrl) return null
+  let url: URL
+  try {
+    url = new URL(wsUrl, location.href)
+    if (url.protocol === 'ws:') url.protocol = 'http:'
+    if (url.protocol === 'wss:') url.protocol = 'https:'
+    url.pathname = url.pathname.replace(/\/ws\/?$/, '/rooms')
+    url.search = ''
+  } catch {
+    return null
+  }
+  try {
+    const res = await fetch(url.toString(), { signal })
+    if (!res.ok) return null
+    const data = (await res.json()) as Partial<HubRoomsResponse>
+    if (!Array.isArray(data.rooms)) return null
+    return {
+      total: Number(data.total) || 0,
+      maxPlayers: Number(data.maxPlayers) || 28,
+      maxShards: Number(data.maxShards) || 64,
+      suggestedShard: Number(data.suggestedShard) || 1,
+      rooms: data.rooms.map((r) => ({
+        id: String(r.id || ''),
+        shard: Number(r.shard) || 0,
+        label: String(r.label || r.id || ''),
+        count: Number(r.count) || 0,
+        max: Number(r.max) || 28,
+      })),
+    }
+  } catch {
+    return null
+  }
 }
 
 export interface HubClientOptions {
@@ -123,13 +175,18 @@ export function createFactoryHubClient(opts: HubClientOptions) {
     label: 'Desconectado',
     isPublic: true,
     count: 1,
+    total: 0,
     max: 28,
     selfId: 0,
     selfName: '',
   }
 
   const emitState = (patch: Partial<HubState>) => {
-    state = { ...state, ...patch, count: state.status === 'online' ? peers.size + 1 : 1 }
+    const nextStatus = patch.status ?? state.status
+    const nextCount = nextStatus === 'online' ? peers.size + 1 : 1
+    const rawTotal = patch.total ?? state.total
+    const nextTotal = nextStatus === 'online' ? Math.max(rawTotal, nextCount) : rawTotal
+    state = { ...state, ...patch, count: nextCount, total: nextTotal }
     opts.onStateChange(state)
   }
 
@@ -216,13 +273,18 @@ export function createFactoryHubClient(opts: HubClientOptions) {
     peer.inStage = Boolean(flags & FLAG_STAGE)
   }
 
+  const isPublicRoomKey = (value: string) => !value || value === 'public' || /^hub-\d+$/i.test(value)
+
   const scheduleReconnect = () => {
     if (!enabled || pausedForHidden || retryTimer) return
     const wait = retryMs
     retryMs = Math.min(15000, Math.round(retryMs * 1.6))
     retryTimer = window.setTimeout(() => {
       retryTimer = 0
-      if (enabled && !pausedForHidden) openSocket(requestedRoom)
+      if (enabled && !pausedForHidden) {
+        // Si era una sala pública, reconectar vía 'public' para que el servidor asigne en O(1) una sala con hueco
+        openSocket(isPublicRoomKey(requestedRoom) ? 'public' : requestedRoom)
+      }
     }, wait)
   }
 
@@ -306,6 +368,7 @@ export function createFactoryHubClient(opts: HubClientOptions) {
       if (msg.t === 'full') {
         if (typeof msg.next === 'string' && msg.next) {
           room = msg.next
+          if (isPublicRoomKey(requestedRoom)) requestedRoom = 'public'
           openSocket(msg.next)
         } else {
           enabled = false
@@ -345,9 +408,15 @@ export function createFactoryHubClient(opts: HubClientOptions) {
           label: String(msg.label || targetRoom),
           isPublic: Boolean(msg.isPublic),
           max: Number(msg.max) || 28,
+          total: Number(msg.total) || peers.size + 1,
           selfId: Number(msg.id) || 0,
           selfName: String(msg.name || ''),
         })
+        return
+      }
+
+      if (msg.t === 'stats' && typeof msg.total === 'number') {
+        emitState({ total: msg.total })
         return
       }
 

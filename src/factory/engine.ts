@@ -4145,17 +4145,21 @@ export async function createFactory(opts: FactoryOptions) {
       for (let i = 0; i < world.coins.length; i++) {
         if (coinTaken[i]) continue
         const c = world.coins[i]
+        const dx = c[0] - pos.x
+        const dz = c[2] - pos.z
         propBatch.setMatrixAt(coinIds[i], m4.compose(p.set(c[0], c[1] + Math.sin(time * 2 + i) * 0.12, c[2]), q, one))
-        blob(c[0], c[1], c[2], 0.28)
+        if (dx * dx + dz * dz < 1296) blob(c[0], c[1], c[2], 0.28)
       }
 
       q.setFromAxisAngle(UP, -time * 1.6)
       for (let i = 0; i < world.relics.length; i++) {
         if (relicTaken[i]) continue
         const c = world.relics[i]
+        const dx = c[0] - pos.x
+        const dz = c[2] - pos.z
         scale.setScalar(1.1 + Math.sin(time * 4 + i) * 0.08)
         propBatch.setMatrixAt(relicIds[i], m4.compose(p.set(c[0], c[1] + Math.sin(time * 1.7 + i) * 0.18, c[2]), q, scale))
-        blob(c[0], c[1] - 0.6, c[2], 0.4)
+        if (dx * dx + dz * dz < 1296) blob(c[0], c[1] - 0.6, c[2], 0.4)
       }
 
       for (let i = 0; i < slots.length; i++) {
@@ -4220,19 +4224,21 @@ export async function createFactory(opts: FactoryOptions) {
       yeti.position.y = SPOT.yeti[1] + (near && !reducedMotion ? Math.abs(Math.sin(time * 6)) * 0.3 : 0)
       yeti.scale.set(1.1, 1.1 * (1 + Math.sin(time * 2) * 0.03), 1.1)
 
-      // Streamers escondidos en sus habitaciones subterráneas: streameando frente a los monitores hasta que bajas
-      for (let i = 0; i < streamers.length; i++) {
-        const s = streamers[i]
-        const inRoom = Math.hypot(pos.x - s.spot[0], pos.z - s.spot[2]) < 5.2 && pos.y < G - 1.5
-        if (inRoom) triggerOnce(s.id)
-        const targetYaw = inRoom ? Math.atan2(pos.x - s.spot[0], pos.z - s.spot[2]) : Math.PI
-        let sDiff = ((targetYaw - s.group.rotation.y + Math.PI) % (Math.PI * 2)) - Math.PI
-        if (sDiff < -Math.PI) sDiff += Math.PI * 2
-        s.group.rotation.y += sDiff * Math.min(1, dt * 8)
-        const sHop = !reducedMotion && inRoom ? Math.abs(Math.sin(time * 8.5 + i)) * 0.14 : 0
-        s.group.position.y = s.spot[1] + sHop
-        s.group.scale.set(1.06, 1.06 * (1 + Math.sin(time * (inRoom ? 10 : 3.5) + i) * (inRoom ? 0.045 : 0.02)), 1.06)
-        blob(s.spot[0], s.spot[1], s.spot[2], 0.5)
+      // Streamers escondidos en sus habitaciones subterráneas: solo animar si el jugador está cerca del subsuelo
+      if (pos.y < G + 2) {
+        for (let i = 0; i < streamers.length; i++) {
+          const s = streamers[i]
+          const inRoom = Math.hypot(pos.x - s.spot[0], pos.z - s.spot[2]) < 5.2 && pos.y < G - 1.5
+          if (inRoom) triggerOnce(s.id)
+          const targetYaw = inRoom ? Math.atan2(pos.x - s.spot[0], pos.z - s.spot[2]) : Math.PI
+          let sDiff = ((targetYaw - s.group.rotation.y + Math.PI) % (Math.PI * 2)) - Math.PI
+          if (sDiff < -Math.PI) sDiff += Math.PI * 2
+          s.group.rotation.y += sDiff * Math.min(1, dt * 8)
+          const sHop = !reducedMotion && inRoom ? Math.abs(Math.sin(time * 8.5 + i)) * 0.14 : 0
+          s.group.position.y = s.spot[1] + sHop
+          s.group.scale.set(1.06, 1.06 * (1 + Math.sin(time * (inRoom ? 10 : 3.5) + i) * (inRoom ? 0.045 : 0.02)), 1.06)
+          blob(s.spot[0], s.spot[1], s.spot[2], 0.5)
+        }
       }
 
       // Papá Noel junto a la próxima puerta en abrirse: saluda y cuenta cuánto falta
@@ -4254,10 +4260,12 @@ export async function createFactory(opts: FactoryOptions) {
         santa.position.set(santaBase.x, santaBase.y + hop, santaBase.z)
         santaBody.scale.set(1.05, 1.05 * (1 + Math.sin(time * (talking ? 12 : 2.4)) * (talking ? 0.06 : 0.025)), 1.05)
         blob(santaBase.x, santaBase.y, santaBase.z, 0.55)
-        const remaining = Math.max(0, santaUnlockAt - Date.now())
-        paintSantaBubble(santaDay, remaining)
         santaBubble.visible = dist < 22
-        santaBubble.position.y = 2.54 + (reducedMotion ? 0 : Math.sin(time * 2.5) * 0.06)
+        if (santaBubble.visible) {
+          const remaining = Math.max(0, santaUnlockAt - Date.now())
+          paintSantaBubble(santaDay, remaining)
+          santaBubble.position.y = 2.54 + (reducedMotion ? 0 : Math.sin(time * 2.5) * 0.06)
+        }
         const bScale = talking ? 1.08 : 1
         santaBubble.scale.set(SANTA_BUBBLE_W * bScale, SANTA_BUBBLE_H * bScale, 1)
       }
