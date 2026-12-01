@@ -60,7 +60,7 @@ export interface BossKit {
 
 // Vida, color de las chispas y lo que dice al empezar, al ir perdiendo y al caer
 export const BOSSES: Record<BossId, { hp: number; hex: number; lines: [string, string, string] }> = {
-  pig: { hp: 110, hex: 0xf2a0b5, lines: ['¡Oink! De esta hucha no sale ni un euro', '¡Que me rompes la hucha!', 'La hucha, reventada'] },
+  pig: { hp: 155, hex: 0xf2a0b5, lines: ['¡Oink! De esta hucha no sale ni un euro', '¡Que me rompes la hucha!', 'La hucha, reventada'] },
   golem: { hp: 12, hex: 0x7a4428, lines: ['Soy 99 % cacao y 100 % mala leche', '¡Me estás derritiendo!', 'Tableta hecha onzas'] },
   glove: { hp: 14, hex: 0xc8323c, lines: ['¡Tres asaltos y a dormir!', '¡Esto no estaba en el contrato!', 'K. O. técnico en la Velada'] },
   tree: { hp: 100, hex: 0x239150, lines: ['¿Quién me ha colgado estas bolas?', '¡Se me caen las agujas!', 'Abeto talado'] },
@@ -138,45 +138,177 @@ export function createBoss(kit: BossKit): (dt: number) => void {
     }
   }
 
+  const GOLD = 0xf8b132
+  const PIG_MOVES = [
+    ['spit', 'charge'],
+    ['spit', 'leap', 'charge'],
+    ['coins', 'charge', 'leap', 'spit'],
+  ]
+  const LEAP_TIME = 0.95
+  let pigStage = 0
+  let pigFromX = 0
+  let pigFromZ = 0
+  let pigToX = 0
+  let pigToZ = 0
+  let pigTrail = 0
+  let pigWave = 0
+
   const pig = (dt: number) => {
+    const phase = boss.hp > boss.max * 0.66 ? 0 : boss.hp > boss.max * 0.33 ? 1 : 2
+    const fast = (1 + phase * 0.2) * pace
+    if (phase !== pigStage) {
+      pigStage = phase
+      ctx.sound('roar')
+      ctx.shake(phase === 1 ? 0.6 : 0.75)
+      shock(boss.x, arena.y, boss.z, 8.5 + phase, arena.r + 3, phase === 1 ? GOLD : 0xff5a1f)
+      circle(8 + phase * 2, Math.random(), 7 + phase, GOLD, 1.35)
+      ctx.say(phase === 1 ? '¡Se enfada! ¡Empieza a soltar monedas!' : '¡A punto de reventar! ¡Lluvia de ahorros!')
+    }
     boss.weak = boss.state === 'stun'
+    // Mientras embiste o salta la porcelana rebota las bolas de nieve
+    boss.immune = boss.state === 'charge' || boss.state === 'leap'
+    let squash = 1
+    if (boss.state !== 'leap') boss.y = arena.y
     if (boss.state === 'walk') {
-      walk(2.2 * rage(), 4, dt)
-      if (boss.t <= 0) boss.cycle++ % 2 ? enter('aim', 0.9) : ((boss.count = 2), enter('spit', 0.5))
+      walk(2.6 * fast, 4.2, dt)
+      if (boss.t <= 0) {
+        const move = PIG_MOVES[phase][boss.cycle++ % PIG_MOVES[phase].length]
+        if (move === 'spit') {
+          boss.count = 2 + phase
+          enter('spit', 0.45 / fast)
+        } else if (move === 'charge') {
+          boss.count = phase === 0 ? 1 : 2
+          enter('aim', 0.85 / fast)
+        } else if (move === 'leap') {
+          enter('windup', 0.55 / fast)
+        } else {
+          boss.count = 3
+          enter('coins', 0.5)
+        }
+      }
     } else if (boss.state === 'spit') {
       boss.a = toPlayer()
       if (boss.t <= 0) {
-        for (let i = 0; i < 3; i++) {
-          const a = boss.a + (i - 1) * 0.22
-          fire(boss.x + Math.sin(boss.a) * 3.6, boss.y + 2, boss.z + Math.cos(boss.a) * 3.6, Math.sin(a) * 12, 2.5, Math.cos(a) * 12, true, 6, 0x7a4428, 1.3)
+        const shots = 3 + phase + (boss.count % 2)
+        const spread = 0.21
+        const speed = 13 + phase * 1.5
+        for (let i = 0; i < shots; i++) {
+          const a = boss.a + (i - (shots - 1) / 2) * spread
+          const hex = phase > 0 && i % 2 === 1 ? GOLD : 0x7a4428
+          fire(
+            boss.x + Math.sin(boss.a) * 3.6,
+            boss.y + 2,
+            boss.z + Math.cos(boss.a) * 3.6,
+            Math.sin(a) * speed,
+            2.4,
+            Math.cos(a) * speed,
+            true,
+            6,
+            hex,
+            1.35
+          )
         }
         ctx.sound('shoot')
-        --boss.count > 0 ? enter('spit', 0.7) : enter('walk', 2.4 / rage())
+        --boss.count > 0 ? enter('spit', 0.55 / fast) : enter('walk', 1.8 / fast)
       }
     } else if (boss.state === 'aim') {
-      boss.a = toPlayer() + Math.sin(now() * 40) * 0.08
+      boss.a = toPlayer() + Math.sin(now() * 44) * 0.08
+      for (let i = 1; i <= 5; i++) {
+        const [wx, wz] = inside(boss.x + Math.sin(boss.a) * i * 3.8, boss.z + Math.cos(boss.a) * i * 3.8, 1)
+        warn(wx, wz, 0.2, 1.7, i)
+      }
       if (boss.t <= 0) {
         boss.vx = Math.sin(boss.a)
         boss.vz = Math.cos(boss.a)
+        pigTrail = 0.14
         ctx.sound('roar')
         enter('charge', 2.2)
       }
     } else if (boss.state === 'charge') {
-      boss.x += boss.vx * 15 * rage() * dt
-      boss.z += boss.vz * 15 * rage() * dt
+      const speed = (16 + phase * 2.2) * pace
+      boss.x += boss.vx * speed * dt
+      boss.z += boss.vz * speed * dt
+      if (phase >= 2) {
+        pigTrail -= dt
+        if (pigTrail <= 0) {
+          pigTrail = 0.18
+          roll(boss.a + Math.PI / 2, 8.5, GOLD, 1.25, 2)
+          roll(boss.a - Math.PI / 2, 8.5, GOLD, 1.25, 2)
+        }
+      }
       if (stayInside(2.8)) {
         ctx.shake(0.6)
         ctx.sound('slam')
-        ctx.say('¡Se ha mareado! Aprovecha')
-        enter('stun', 2.8)
-      } else if (boss.t <= 0) enter('walk', 1.6)
-    } else if (boss.t <= 0) enter('walk', 2 / rage())
+        if (--boss.count > 0) {
+          ctx.burst(boss.x - 0.5, arena.y + 1.5, boss.z - 0.5, GOLD, 12)
+          ctx.say('¡Otra embestida! ¡Esquiva!')
+          enter('aim', 0.62 / fast)
+        } else {
+          ctx.say('¡Se ha mareado! Aprovecha')
+          enter('stun', phase === 2 ? 2.2 : 2.6)
+        }
+      } else if (boss.t <= 0) enter('walk', 1.2 / fast)
+    } else if (boss.state === 'windup') {
+      boss.a = toPlayer()
+      squash = 0.72 + Math.max(0, boss.t / (0.55 / fast)) * 0.28
+      if (boss.t <= 0) {
+        pigFromX = boss.x
+        pigFromZ = boss.z
+        ;[pigToX, pigToZ] = inside(pos.x, pos.z, 3)
+        ctx.sound('roar')
+        enter('leap', LEAP_TIME)
+      }
+    } else if (boss.state === 'leap') {
+      const u = Math.max(0, Math.min(1, 1 - boss.t / LEAP_TIME))
+      boss.x = pigFromX + (pigToX - pigFromX) * u
+      boss.z = pigFromZ + (pigToZ - pigFromZ) * u
+      boss.y = arena.y + 4 * u * (1 - u) * 7.5
+      warn(pigToX, pigToZ, 0.2, 3.2, 0)
+      if (boss.t <= 0) {
+        boss.y = arena.y
+        ctx.shake(0.75)
+        ctx.sound('slam')
+        ctx.burst(boss.x - 0.5, arena.y + 0.5, boss.z - 0.5, GOLD, 16)
+        shock(boss.x, arena.y, boss.z, 8.5 + phase, arena.r + 3, GOLD)
+        circle(6 + phase * 2, boss.a, 8.5, GOLD, 1.35)
+        pigWave = phase >= 2 ? 1 : 0
+        enter('slam', 0.5)
+      }
+    } else if (boss.state === 'slam') {
+      squash = 0.78
+      if (boss.t <= 0) {
+        if (pigWave-- > 0) {
+          shock(boss.x, arena.y, boss.z, 11.5, arena.r + 3, 0xff5a1f)
+          ctx.shake(0.5)
+          ctx.sound('slam')
+          enter('slam', 0.45)
+        } else enter('walk', 1.4 / fast)
+      }
+    } else if (boss.state === 'coins') {
+      boss.a += dt * 7
+      if (Math.random() < 0.35) ctx.burst(boss.x - 0.5, boss.y + 3.4, boss.z - 0.5, GOLD, 2)
+      if (boss.t <= 0) {
+        lobNear(3.5, 1.15, GOLD, 4)
+        for (let i = 0; i < 2; i++) lob(...anywhere(2), 1.15 + i * 0.1, GOLD, 4, 2.2)
+        circle(8, boss.count * 0.35, 8.5, GOLD, 1.3)
+        ctx.sound('shoot')
+        --boss.count > 0 ? enter('coins', 0.95 / fast) : enter('walk', 1.5 / fast)
+      }
+    } else if (boss.t <= 0) enter('walk', 1.4 / fast)
+    if (phase === 2 && !boss.weak && Math.random() < 0.25) {
+      ctx.burst(boss.x - 0.5, boss.y + 3.4, boss.z - 0.5, 0xff5a1f, 1)
+    }
     stayInside(2.8)
     touch(3, 3.6)
-    mesh.rotation.set(0, boss.a + (boss.weak ? Math.sin(now() * 6) * 0.5 : 0), boss.weak ? Math.sin(now() * 5) * 0.12 : 0)
-    mesh.scale.setScalar(1.1)
+    mesh.rotation.set(
+      boss.state === 'leap' ? -0.2 : 0,
+      boss.a + (boss.weak ? Math.sin(now() * 6) * 0.5 : 0),
+      boss.weak ? Math.sin(now() * 5) * 0.12 : 0
+    )
+    const wide = 1.1 * (1 + (1 - squash) * 0.35)
+    mesh.scale.set(wide, 1.1 * squash, wide)
     mesh.position.set(boss.x, boss.y + (boss.state === 'walk' ? Math.abs(Math.sin(now() * 6)) * 0.25 : 0), boss.z)
-    Object.assign(target, { x: boss.x, y: boss.y + 2, z: boss.z, r: 2.8 })
+    Object.assign(target, { x: boss.x, y: boss.y + 2 * squash, z: boss.z, r: 2.8 })
   }
 
   const golem = (dt: number) => {

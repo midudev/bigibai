@@ -116,7 +116,7 @@ const PLAN: Plan[] = [
   },
   {
     kind: 'boss', boss: 'pig', title: 'El Porcino de la Hucha', weapon: 'snow', hearts: 5, hour: 12,
-    intro: 'Dispárale bolas de nieve. Si se estrella contra el muro, se queda mareado.',
+    intro: 'Dispárale bolas de nieve y salta sus ondas. Haz que se estrelle contra el muro para marearlo: conforme pierde vida, aprende nuevos trucos.',
     look: [B.SNOW, B.FLOOR_B, B.WOOD],
   },
   {
