@@ -3,9 +3,11 @@ import PageLayout from '@/layouts/PageLayout.astro'
 import SectionHeading from '@/components/ui/SectionHeading.astro'
 import WinnerCard from '@/components/ui/WinnerCard.astro'
 import Notice from '@/components/ui/Notice.astro'
+import { CAMPAIGN } from '@/data/campaign'
 import { cells } from '@/data/days-data'
 import { winners, WINNERS_YEAR } from '@/data/winners'
 
+const isArchive = WINNERS_YEAR !== CAMPAIGN.year
 const winnersData = cells.map((cell) => {
   const winner = winners.find((w) => w.day === cell.day)
   return {
@@ -28,7 +30,9 @@ const winnersData = cells.map((cell) => {
     description="Consulta quién ganó cada uno de los sorteos del calendario de Adviento de esta edición."
   />
   <Notice class="winners-notice">
-    Contactaremos con los ganadores por correo electrónico para coordinar la entrega de los premios.
+    {isArchive
+      ? `Estos son los ganadores de la edición ${WINNERS_YEAR}. Los ganadores de ${CAMPAIGN.name} se publicarán tras el sorteo de esta edición.`
+      : 'Contactaremos con los ganadores por correo electrónico para coordinar la entrega de los premios.'}
   </Notice>
   <div class="winners-grid">
     {winnersData.map((data) => (

@@ -33,11 +33,72 @@ const status = !experienceEnabled
     ? 'La primera puerta se abre el 1 de diciembre.'
     : 'Abre las puertas encendidas y crúzalas.'
 
+const SITE_NAME = 'Big Ibai'
+const siteUrl = new URL('/', Astro.site).href
 const title = `La fábrica de regalos en 3D | ${CAMPAIGN.name}`
 const description = `Explora la fábrica de regalos de ${CAMPAIGN.name}: un mundo de bloques con 24 puertas, una por cada día de diciembre.`
 const canonical = new URL('/fabrica', Astro.site).href
 const ogImage = new URL('/2026/og-fabrica.jpg', Astro.site).href
 const ogImageAlt = `Captura del juego 3D de La fábrica de regalos de ${CAMPAIGN.name} con el personaje entrando al mundo de bloques navideño`
+
+const structuredData = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'Organization',
+      '@id': `${siteUrl}#organization`,
+      name: SITE_NAME,
+      url: siteUrl,
+      logo: new URL('/2026/apple-touch-icon.png', Astro.site).href,
+    },
+    {
+      '@type': 'WebSite',
+      '@id': `${siteUrl}#website`,
+      name: SITE_NAME,
+      alternateName: ['BigIbai', CAMPAIGN.name],
+      url: siteUrl,
+      inLanguage: 'es-ES',
+      publisher: { '@id': `${siteUrl}#organization` },
+      author: { '@type': 'Person', name: 'Ibai Llanos', url: 'https://x.com/IbaiLlanos' },
+    },
+    {
+      '@type': 'WebPage',
+      '@id': `${canonical}#webpage`,
+      url: canonical,
+      name: title,
+      description,
+      inLanguage: 'es-ES',
+      isPartOf: { '@id': `${siteUrl}#website` },
+      primaryImageOfPage: { '@type': 'ImageObject', url: ogImage, width: 1200, height: 630 },
+    },
+    {
+      '@type': 'VideoGame',
+      '@id': `${canonical}#game`,
+      name: `La fábrica de regalos en 3D — ${CAMPAIGN.name}`,
+      description,
+      url: canonical,
+      image: ogImage,
+      inLanguage: 'es-ES',
+      genre: ['Adventure', 'Arcade'],
+      playMode: ['SinglePlayer', 'MultiPlayer'],
+      gamePlatform: ['Web browser'],
+      applicationCategory: 'Game',
+      operatingSystem: 'Any',
+      isAccessibleForFree: true,
+      publisher: { '@id': `${siteUrl}#organization` },
+      author: { '@type': 'Person', name: 'Ibai Llanos', url: 'https://x.com/IbaiLlanos' },
+    },
+    {
+      '@type': 'BreadcrumbList',
+      itemListElement: [
+        { '@type': 'ListItem', position: 1, name: 'Inicio', item: siteUrl },
+        { '@type': 'ListItem', position: 2, name: title.split(' | ')[0], item: canonical },
+      ],
+    },
+  ],
+}
+const structuredDataJson = JSON.stringify(structuredData).replace(/</g, '\\u003c')
+
 const hubWsUrl =
   import.meta.env.PUBLIC_FACTORY_WS_URL || (import.meta.env.DEV ? 'ws://localhost:8787/ws' : '/factory-hub/ws')
 const hasInitialDoor = Astro.url.searchParams.has('puerta')
@@ -48,11 +109,13 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
   <head>
     <meta charset="UTF-8" />
     <title>{title}</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="description" content={description} />
+    <meta name="author" content="Ibai Llanos" />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
     <link rel="canonical" href={canonical} />
     <meta property="og:type" content="website" />
-    <meta property="og:site_name" content={CAMPAIGN.name} />
+    <meta property="og:site_name" content={SITE_NAME} />
     <meta property="og:locale" content="es_ES" />
     <meta property="og:url" content={canonical} />
     <meta property="og:title" content={title} />
@@ -70,10 +133,14 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     <meta name="twitter:image" content={ogImage} />
     <meta name="twitter:image:alt" content={ogImageAlt} />
     <meta name="theme-color" content="#06143a" />
+    <script type="application/ld+json" set:html={structuredDataJson} />
     <link rel="preload" href="/fonts/press-start.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
-    <link rel="icon" type="image/svg+xml" href="/2026/ibai.svg" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/cropped-favicon-16x16.png" />
     <link rel="icon" type="image/png" sizes="32x32" href="/cropped-favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/cropped-favicon-192x192.png" />
+    <link rel="icon" type="image/svg+xml" href="/2026/ibai.svg" />
     <link rel="apple-touch-icon" href="/2026/apple-touch-icon.png" />
+    <meta name="msapplication-TileImage" content="/cropped-favicon-270x270.png" />
   </head>
   <body class:list={[{ 'is-entering-door': hasInitialDoor }]}>
     <main
@@ -90,10 +157,18 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
         aria-label="Mundo de bloques de la fábrica de regalos con 24 puertas numeradas"></canvas>
 
       <p class="factory-loading" role="status">Generando el mundo…</p>
+      <noscript>
+        <section class="factory-noscript">
+          <h2>La fábrica de regalos en 3D — {CAMPAIGN.name}</h2>
+          <p>{description}</p>
+          <p>Activa JavaScript y WebGL en tu navegador para recorrer la fábrica, jugar los 24 retos diarios de diciembre y descubrir las puertas desbloqueadas.</p>
+          <p><a href="/">Volver al calendario de Adviento</a></p>
+        </section>
+      </noscript>
 
       <div class="hud hud-head">
         <a href="/#calendario" class="pixel-btn" aria-label="Salir de la fábrica">Salir</a>
-        <h1>La fábrica</h1>
+        <h1>La fábrica<span class="sr-only"> de regalos en 3D — {CAMPAIGN.name}</span></h1>
         <ul class="stats">
           <li><span class="icon icon-door"></span><span data-progress>0</span>/{CAMPAIGN.totalDays}</li>
           <li><span class="icon icon-coin"></span><span data-coins>0/0</span></li>

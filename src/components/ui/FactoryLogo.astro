@@ -3,17 +3,19 @@
 // Los trazados salen de public/2026/logo-fabrica.svg, ordenados por orden de lectura
 interface Props {
   class?: string
+  decorative?: boolean
 }
-const { class: className } = Astro.props
+const { class: className, decorative = false } = Astro.props
 ---
 
 <svg
   class:list={['factory-logo', className]}
   viewBox="0 0 742.12 262.69"
-  role="img"
-  aria-labelledby="factory-logo-title"
+  role={decorative ? undefined : 'img'}
+  aria-hidden={decorative ? 'true' : undefined}
+  aria-labelledby={decorative ? undefined : 'factory-logo-title'}
 >
-  <title id="factory-logo-title">Big Ibai y la fábrica de regalos</title>
+  {!decorative && <title id="factory-logo-title">Big Ibai y la fábrica de regalos</title>}
   <defs>
     <!-- Brillo de estampado en caliente que cruza el logo cada pocos segundos -->
     <linearGradient id="factory-logo-foil" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="260" y2="90">

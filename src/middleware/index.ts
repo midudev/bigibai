@@ -109,6 +109,24 @@ const legacyDoors = defineMiddleware((context, next) => {
   return context.redirect(url.pathname + url.search, 301)
 })
 
+// Sin barra final (excepto "/"): misma URL que el canonical y el sitemap
+const canonicalTrailingSlash = defineMiddleware((context, next) => {
+  const { pathname } = context.url
+  if (
+    (context.request.method !== 'GET' && context.request.method !== 'HEAD') ||
+    pathname === '/' ||
+    !pathname.endsWith('/') ||
+    pathname.startsWith('/api/') ||
+    pathname.startsWith('/_actions/')
+  ) {
+    return next()
+  }
+
+  const url = new URL(context.url)
+  url.pathname = pathname.replace(/\/+$/, '') || '/'
+  return context.redirect(url.toString(), 308)
+})
+
 const blockFormActions = defineMiddleware((context, next) => {
   if (context.request.method === 'POST' && context.url.searchParams.has('_action')) {
     return new Response(null, { status: 404 })
@@ -181,4 +199,11 @@ const auth = defineMiddleware(async (context, next) => {
   return next()
 })
 
-export const onRequest = sequence(securityHeaders, canonicalHost, legacyDoors, blockFormActions, auth)
+export const onRequest = sequence(
+  securityHeaders,
+  canonicalHost,
+  legacyDoors,
+  canonicalTrailingSlash,
+  blockFormActions,
+  auth,
+)

@@ -15,7 +15,8 @@ const { campaignCopy, calendarProgress, highlights } = Astro.props
 <section class="factory-hero site-container site-container--wide" aria-labelledby="factory-title">
   <div class="hero-copy">
     <h1 id="factory-title">
-      <FactoryLogo />
+      <span class="sr-only">{CAMPAIGN.name} y la fábrica de regalos</span>
+      <FactoryLogo decorative />
     </h1>
     <p class="hero-headline">{campaignCopy.title}</p>
     <p class="hero-description">

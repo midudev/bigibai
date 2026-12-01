@@ -1,5 +1,6 @@
 ---
 import { CAMPAIGN } from '@/data/campaign'
+import { WINNERS_YEAR } from '@/data/winners'
 import BrandLogo from '@/components/ui/BrandLogo.astro'
 ---
 
@@ -8,7 +9,8 @@ import BrandLogo from '@/components/ui/BrandLogo.astro'
     <a href="/" aria-label="Big Ibai, inicio">
       <BrandLogo variant="factory" width={170} />
     </a>
-    <nav aria-label="Enlaces legales">
+    <nav aria-label="Enlaces del pie">
+      <a href="/ganadores">Ganadores {WINNERS_YEAR}</a>
       <a href="/privacidad">Privacidad</a>
       <a href="/aviso-legal">Aviso legal</a>
       <a href="/bases-legales">Bases legales</a>

@@ -9,13 +9,15 @@ import { TOTAL_COUPONS } from 'astro:env/server'
 
 // Verificar que el usuario esté autenticado
 if (!Astro.locals.user) {
-  return Astro.redirect('/404')
+  Astro.response.status = 404
+  return Astro.rewrite('/404')
 }
 
 // Verificar que el email del usuario esté en la lista de admins
 const userId = Astro.locals.user.id
 if (!isAdmin(userId)) {
-  return Astro.redirect('/404')
+  Astro.response.status = 404
+  return Astro.rewrite('/404')
 }
 
 // Obtener estadísticas generales en paralelo

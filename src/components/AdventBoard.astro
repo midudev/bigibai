@@ -71,6 +71,7 @@ const doors = layout
             <li class:list={{ 'is-open': active, 'is-today': isToday }} {style}>
               <Tag
                 href={active ? `/fabrica?puerta=${day}` : undefined}
+                rel={active ? 'nofollow' : undefined}
                 data-door-day={active ? day : undefined}
                 type={active ? undefined : 'button'}
                 disabled={!active || undefined}

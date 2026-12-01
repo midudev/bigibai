@@ -14,7 +14,10 @@ import { getCampaignPhase, getDayUnlockDate, isDayUnlocked, isExperienceEnabled 
 const dayParam = Astro.params.dia ?? ''
 const day = /^[1-9]\d?$/.test(dayParam) ? Number(dayParam) : NaN
 const prize = getPrize(day)
-if (!prize) return Astro.rewrite('/404')
+if (!prize) {
+  Astro.response.status = 404
+  return Astro.rewrite('/404')
+}
 
 const { now, user, unlockAllDoors } = Astro.locals
 const admin = isAdmin(user?.id)
