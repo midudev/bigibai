@@ -45,6 +45,38 @@ function getRateLimitIpKey(ip: string): string {
     .join(':')}::/64`
 }
 
+const MAGIC_LINK_COOLDOWN_SECONDS = 60
+
+// Supabase impone una espera de 60 s entre enlaces al mismo correo
+// («For security purposes, you can only request this after N seconds»)
+function getSupabaseRetryAfterSeconds(error: {
+  status?: number
+  code?: string
+  message?: string
+}): number | null {
+  const match = error.message?.match(/after\s+(\d+)\s+seconds?/i)
+  if (match) {
+    const seconds = Number.parseInt(match[1], 10)
+    if (Number.isFinite(seconds) && seconds > 0) return seconds
+  }
+
+  if (
+    error.status === 429 ||
+    error.code === 'over_email_send_rate_limit' ||
+    error.code === 'over_request_rate_limit'
+  ) {
+    return MAGIC_LINK_COOLDOWN_SECONDS
+  }
+
+  return null
+}
+
+function formatMagicLinkCooldownMessage(seconds: number): string {
+  return seconds === 1
+    ? 'Espera 1 segundo antes de pedir otro enlace.'
+    : `Espera ${seconds} segundos antes de pedir otro enlace.`
+}
+
 async function assertAchievementRateLimit(userId: string) {
   if (await checkRateLimit('achievementUser', userId)) return
   console.warn('[RATE_LIMIT_BLOCK_ACHIEVEMENT]', { userId })
@@ -101,6 +133,19 @@ export const server = {
         })
 
         if (error) {
+          const retryAfter = getSupabaseRetryAfterSeconds(error)
+          if (retryAfter !== null) {
+            console.warn('[RATE_LIMIT_BLOCK_MAGIC_LINK]', {
+              bucket: 'supabase',
+              ip,
+              retryAfter,
+            })
+            throw new ActionError({
+              code: 'TOO_MANY_REQUESTS',
+              message: formatMagicLinkCooldownMessage(retryAfter),
+            })
+          }
+
           console.error('[MAGIC_LINK_ERROR]', {
             ip,
             error: error.message,
@@ -116,6 +161,7 @@ export const server = {
         return {
           success: true,
           message: '¡Revisa tu email! Te hemos enviado un enlace para iniciar sesión',
+          retryAfter: MAGIC_LINK_COOLDOWN_SECONDS,
         }
       } catch (error) {
         if (error instanceof ActionError) {

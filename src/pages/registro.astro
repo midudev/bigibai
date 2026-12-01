@@ -219,12 +219,67 @@ if (user) return Astro.redirect('/dashboard')
     const button = form.querySelector<HTMLButtonElement>('#magic-link-btn')!
     const text = form.querySelector<HTMLElement>('#magic-link-text')!
     const spinner = form.querySelector<HTMLElement>('#magic-link-spinner')!
+    const DEFAULT_COOLDOWN_SECONDS = 60
+    const DEFAULT_BUTTON_LABEL = 'Enviar enlace de acceso'
+    let cooldownTimer: number | null = null
+    let cooldownUntil = 0
+
+    function clearCooldown() {
+      if (cooldownTimer !== null) {
+        window.clearInterval(cooldownTimer)
+        cooldownTimer = null
+      }
+      cooldownUntil = 0
+    }
+
+    function parseRetryAfterSeconds(msg: string): number {
+      const match = msg.match(/(\d+)\s+segundos?/i)
+      if (match) {
+        const seconds = Number.parseInt(match[1], 10)
+        if (Number.isFinite(seconds) && seconds > 0) return seconds
+      }
+      return DEFAULT_COOLDOWN_SECONDS
+    }
+
+    function startCooldown(seconds: number, clearNoticeOnEnd = false) {
+      clearCooldown()
+      cooldownUntil = Date.now() + seconds * 1000
+      let lastRemaining = -1
+
+      const tick = () => {
+        if (!form.isConnected) {
+          clearCooldown()
+          return
+        }
+        const remaining = Math.ceil((cooldownUntil - Date.now()) / 1000)
+        if (remaining <= 0) {
+          clearCooldown()
+          button.disabled = false
+          text.textContent = DEFAULT_BUTTON_LABEL
+          if (clearNoticeOnEnd) message.classList.add('hidden')
+          return
+        }
+        if (remaining !== lastRemaining) {
+          lastRemaining = remaining
+          button.disabled = true
+          text.textContent = `Reenviar en ${remaining} s`
+        }
+      }
+
+      tick()
+      cooldownTimer = window.setInterval(tick, 500)
+    }
+
+    document.addEventListener('astro:before-swap', clearCooldown, { once: true })
+
     form.addEventListener('submit', async (event) => {
       event.preventDefault()
+      if (cooldownUntil > Date.now()) return
       button.disabled = true
       text.textContent = 'Enviando enlace…'
       spinner.classList.remove('hidden')
       message.classList.add('hidden')
+      let nextCooldown: { seconds: number; clearNoticeOnEnd: boolean } | null = null
       try {
         const email = String(new FormData(form).get('email') || '')
         const captchaToken = await captcha.getToken()
@@ -237,17 +292,27 @@ if (user) return Astro.redirect('/dashboard')
         }
         const { data, error } = await actions.sendMagicLink({ email, captchaToken })
         if (error) {
-          showMessage(
-            isInputError(error)
-              ? Object.values(error.fields)[0]?.[0] || 'Revisa tu correo electrónico.'
-              : error.code === 'TOO_MANY_REQUESTS' || error.code === 'FORBIDDEN'
-                ? error.message
-                : 'No se ha podido enviar el enlace. Inténtalo de nuevo más tarde.',
-            true
-          )
+          if (error.code === 'TOO_MANY_REQUESTS') {
+            const seconds = parseRetryAfterSeconds(error.message)
+            showMessage(error.message, true)
+            nextCooldown = { seconds, clearNoticeOnEnd: true }
+          } else {
+            showMessage(
+              isInputError(error)
+                ? Object.values(error.fields)[0]?.[0] || 'Revisa tu correo electrónico.'
+                : error.code === 'FORBIDDEN'
+                  ? error.message
+                  : 'No se ha podido enviar el enlace. Inténtalo de nuevo más tarde.',
+              true
+            )
+          }
         } else if (data) {
           showMessage(data.message)
           form.reset()
+          nextCooldown = {
+            seconds: data.retryAfter ?? DEFAULT_COOLDOWN_SECONDS,
+            clearNoticeOnEnd: false,
+          }
         }
       } catch {
         showMessage(
@@ -257,9 +322,13 @@ if (user) return Astro.redirect('/dashboard')
       } finally {
         // Cada token sirve una sola vez: se pide otro para el siguiente envío
         captcha.reset()
-        button.disabled = false
-        text.textContent = 'Enviar enlace de acceso'
         spinner.classList.add('hidden')
+        if (nextCooldown) {
+          startCooldown(nextCooldown.seconds, nextCooldown.clearNoticeOnEnd)
+        } else {
+          button.disabled = false
+          text.textContent = DEFAULT_BUTTON_LABEL
+        }
       }
     })
   })
