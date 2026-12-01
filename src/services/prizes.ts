@@ -1,5 +1,5 @@
 import { isAdmin } from '@/utils/admin'
-import { supabaseAdmin } from '@/supabase-admin'
+import { getUserCouponCount } from '@/services/coupons'
 
 // Solo servidor: depende de astro:env/server, así que la build falla si algo del cliente lo importa.
 // Premios de la edición 2026, uno por casilla: deben coincidir con las bases legales
@@ -581,13 +581,8 @@ const PRIZES: Prize[] = [
 export const getPrize = (day: number): Prize | undefined => PRIZES[day - 1]
 
 // Lo ve quien tiene un calendario registrado o es admin
-export async function canSeePrizes(userId: string | undefined): Promise<boolean> {
-  if (!userId) return false
-  if (isAdmin(userId)) return true
-  const { count } = await supabaseAdmin
-    .from('coupons')
-    .select('*', { count: 'exact', head: true })
-    .eq('used_by', userId)
-    .eq('is_used', true)
-  return (count ?? 0) > 0
+export async function canSeePrizes(locals: App.Locals): Promise<boolean> {
+  if (!locals.user) return false
+  if (isAdmin(locals.user.id)) return true
+  return (await getUserCouponCount(locals)) > 0
 }

@@ -1,5 +1,6 @@
 import { checkRateLimit, RATE_LIMIT_MESSAGE } from '@/services/ratelimit'
 import { verifyTurnstile } from '@/services/turnstile'
+import { countUserCoupons } from '@/services/coupons'
 import { ActionError, defineAction, type ActionAPIContext } from 'astro:actions'
 import { z } from 'astro:schema'
 import { supabaseAdmin } from '@/supabase-admin'
@@ -419,21 +420,7 @@ export const server = {
           couponData = updatedCoupon
         }
 
-        // Obtener el número total de cupones validados por este usuario
-        const { count, error: countError } = await supabaseAdmin
-          .from('coupons')
-          .select('id', { count: 'exact', head: true })
-          .eq('used_by', user.id)
-          .eq('is_used', true)
-
-        if (countError) {
-          console.error('[COUPON_COUNT_ERROR]', {
-            userId: user.id,
-            error: countError,
-          })
-        }
-
-        const totalCoupons = count ?? undefined
+        const totalCoupons = await countUserCoupons(user.id)
 
         // Grant achievement based on total coupons redeemed
         const achievementId = totalCoupons === 1 ? 'calendar-redeemed'

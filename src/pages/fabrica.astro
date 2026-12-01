@@ -8,7 +8,7 @@ const { now, user, unlockAllDoors } = Astro.locals
 const experienceEnabled = isExperienceEnabled(now)
 const currentDay = experienceEnabled ? getCampaignDay(now, unlockAllDoors) : 0
 
-const showPrizes = await canSeePrizes(user?.id)
+const showPrizes = await canSeePrizes(Astro.locals)
 
 // Al cliente solo viaja el nombre del premio, y solo de lo que ya está desbloqueado
 const days = Array.from({ length: CAMPAIGN.totalDays }, (_, i) => {

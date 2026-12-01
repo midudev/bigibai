@@ -2,6 +2,7 @@
 import PageLayout from '@/layouts/PageLayout.astro'
 import AdminOverview from '@/components/admin/AdminOverview.astro'
 import { supabaseAdmin } from '@/supabase-admin'
+import { getUserCouponCount } from '@/services/coupons'
 import { isAdmin } from '@/utils/admin'
 import { CAMPAIGN } from '@/data/campaign'
 import { TOTAL_COUPONS } from 'astro:env/server'
@@ -22,7 +23,7 @@ const [
   { count: totalCouponsUsed },
   { data: uniqueUsersCount },
   { data: averageCouponsPerUser },
-  { data: userCoupons },
+  totalUserCoupons,
 ] = await Promise.all([
   // 1. Total de cupones usados
   supabaseAdmin.from('coupons').select('*', { count: 'exact', head: true }).eq('is_used', true),
@@ -33,15 +34,8 @@ const [
   // 3. Calcular media de cupones por usuario
   supabaseAdmin.rpc('avg_coupons_per_user'),
 
-  // 4. Obtener cupones del usuario actual para el header
-  supabaseAdmin
-    .from('coupons')
-    .select('used_at')
-    .eq('used_by', Astro.locals.user.id)
-    .eq('is_used', true),
+  getUserCouponCount(Astro.locals),
 ])
-
-const totalUserCoupons = userCoupons?.length || 0
 
 // Calcular porcentaje de cupones reclamados
 const totalCouponsAvailable = TOTAL_COUPONS

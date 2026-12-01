@@ -19,7 +19,7 @@ if (!prize) return Astro.rewrite('/404')
 const { now, user, unlockAllDoors } = Astro.locals
 const admin = isAdmin(user?.id)
 const open = admin || (isExperienceEnabled(now) && isDayUnlocked(day, now, unlockAllDoors))
-const allowed = open && (await canSeePrizes(user?.id))
+const allowed = open && (await canSeePrizes(Astro.locals))
 const phase = getCampaignPhase(now)
 ---
 

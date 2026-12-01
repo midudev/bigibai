@@ -3,7 +3,7 @@ import Avatar from '@/components/Avatar.astro'
 import Button from '@/components/Button.astro'
 import BrandLogo from '@/components/ui/BrandLogo.astro'
 import { CAMPAIGN } from '@/data/campaign'
-import { supabaseAdmin } from '@/supabase-admin'
+import { getUserCouponCount } from '@/services/coupons'
 import { isAdmin } from '@/utils/admin'
 
 interface Props {
@@ -18,12 +18,7 @@ const rawName =
 const displayName = typeof rawName === 'string' && rawName.trim() ? rawName : 'Mi cuenta'
 const avatar = user?.user_metadata?.avatar_url ?? user?.user_metadata?.picture
 if (user && participationCount === undefined) {
-  const { count } = await supabaseAdmin
-    .from('coupons')
-    .select('id', { count: 'exact', head: true })
-    .eq('used_by', user.id)
-    .eq('is_used', true)
-  participationCount = count ?? 0
+  participationCount = await getUserCouponCount(Astro.locals)
 }
 const links = [
   { id: 'calendario', label: 'El calendario' },
