@@ -201,6 +201,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
 
       <span class="crosshair" aria-hidden="true"></span>
       <span class="stick" aria-hidden="true"><i></i></span>
+      <span class="stick-hint" aria-hidden="true"><i></i><b>Arrastra para andar</b></span>
 
       <div class="hud hud-pad">
         <button type="button" class="pixel-btn pad-mode" data-mode aria-pressed="false">Poner</button>
@@ -725,6 +726,55 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
   }
   .stick.is-sprint {
     border-color: var(--brand-accent);
+  }
+  /* Primera partida en móvil: el stick aparece donde se toca, así que se enseña dónde arrastrar */
+  .stick-hint {
+    position: absolute;
+    left: max(56px, calc(env(safe-area-inset-left) + 56px));
+    bottom: calc(max(10px, env(safe-area-inset-bottom)) + 140px);
+    display: none;
+    width: 96px;
+    height: 96px;
+    border: 3px dashed #fff8;
+    border-radius: 50%;
+    background: #0003;
+    pointer-events: none;
+  }
+  .factory.needs-stick-hint.is-playing:not(.is-flying) .stick-hint {
+    display: block;
+  }
+  .stick-hint i {
+    position: absolute;
+    top: 28px;
+    left: 28px;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: #fffa;
+    animation: stick-hint 1.6s ease-in-out infinite;
+  }
+  .stick-hint b {
+    position: absolute;
+    top: calc(100% + 8px);
+    left: 50%;
+    font-size: 8px;
+    font-weight: normal;
+    white-space: nowrap;
+    translate: -50% 0;
+  }
+  @keyframes stick-hint {
+    0%,
+    100% {
+      translate: 0 0;
+    }
+    50% {
+      translate: 0 -22px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .stick-hint i {
+      animation: none;
+    }
   }
   .stick i {
     position: absolute;
@@ -2143,6 +2193,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
   const LEVELS_KEY = 'fabrica:niveles'
   const RELICS_KEY = 'fabrica:reliquias'
   const HUB_KEY = 'fabrica:hub'
+  const STICK_KEY = 'fabrica:stick'
   const SECRETS: Record<SecretId, string> = {
     plane: 'Envío exprés: el avión acelera el reparto',
     vat: 'Baño de chocolate: has llegado a la cuba',
@@ -2213,6 +2264,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
   const emoteToggle = $('[data-emote-toggle]')
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches
   const touch = matchMedia('(pointer: coarse), (hover: none)').matches
+  if (touch && !readJson(STICK_KEY, false)) root.classList.add('needs-stick-hint')
   const buzz = (pattern: number | number[]) => {
     if (touch && !reducedMotion) navigator.vibrate?.(pattern)
   }
@@ -3410,6 +3462,10 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
             stickOriginY = NaN
           }
           stickActive = active
+          if (active && root.classList.contains('needs-stick-hint')) {
+            root.classList.remove('needs-stick-hint')
+            saveJson(STICK_KEY, true)
+          }
           stick.classList.toggle('is-active', active)
           stick.classList.toggle('is-sprint', active && -dy > 30 && Math.abs(dx) < 18)
           if (!active) return
