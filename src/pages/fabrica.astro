@@ -3131,6 +3131,31 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     roomsAbort = null
   }
 
+  // Sin socket hasta que el jugador camina: quien entra por el QR, ve su puerta y se va no lo abre
+  const connectOnFirstMove = () => {
+    let originX = NaN
+    let originZ = NaN
+    const timer = window.setInterval(() => {
+      if (!hub || !hubPrefs.enabled || hub.getState().status !== 'offline') {
+        window.clearInterval(timer)
+        return
+      }
+      const pose = factory?.getPose()
+      if (!pose || pose.inStage) {
+        originX = NaN
+        return
+      }
+      if (Number.isNaN(originX)) {
+        originX = pose.x
+        originZ = pose.z
+        return
+      }
+      if (Math.hypot(pose.x - originX, pose.z - originZ) < 1) return
+      window.clearInterval(timer)
+      hub.connect({ room: hubPrefs.initialRoom || 'public', color: hubPrefs.color })
+    }, 300)
+  }
+
   const triggerEmote = (emote: EmoteId) => {
     if (stageDay || !factory) return
     const now = performance.now()
@@ -3344,7 +3369,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
       })
       paintHubState(hub.getState())
       if (hubPrefs.enabled && wsUrl) {
-        hub.connect({ room: hubPrefs.initialRoom || 'public', color: hubPrefs.color })
+        connectOnFirstMove()
       } else if (wsUrl) {
         void refreshRoomList(false)
       }

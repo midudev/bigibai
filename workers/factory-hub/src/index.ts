@@ -7,7 +7,7 @@ const MAX_COLOR = 7
 const EMOTE_COOLDOWN_MS = 1100
 const POSE_COOLDOWN_MS = 50
 const PROFILE_COOLDOWN_MS = 1000
-const POSE_BATCH_MS = 150
+const POSE_BATCH_MS = 200
 const POSE_ENTRY_BYTES = 20
 const FLAG_STAGE = 4
 // Si la sala está llena, un cliente sin mensajes durante 2 min (pestaña oculta o socket muerto) libera hueco
@@ -23,7 +23,7 @@ const ONLINE_SWR_TTL_S = 60
 const ONLINE_CACHE_KEY = 'https://factory-hub.internal/online'
 const REPORT_THROTTLE_MS = 4_000
 const STATS_REFRESH_MS = 15_000
-// El cliente manda ~7 poses/s (10 en pestañas previas): por encima de esto es un script inundando la sala
+// El cliente manda ~5 poses/s (7-10 en pestañas previas): por encima de esto es un script inundando la sala
 const MAX_MESSAGES_PER_SECOND = 40
 // Una misma IP no puede llenar una sala pública con bots; el resto de sus conexiones van a otra sala
 const MAX_PEERS_PER_IP = 4

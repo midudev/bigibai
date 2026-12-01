@@ -124,9 +124,9 @@ export interface HubClientOptions {
 const FLAG_GROUND = 1
 const FLAG_LIQUID = 2
 const FLAG_STAGE = 4
-const TICK_MS = 150 // ~6.7 Hz (alineado con POSE_BATCH_MS en el servidor)
+const TICK_MS = 200 // 5 Hz (alineado con POSE_BATCH_MS en el servidor)
 const KEEPALIVE_MS = 25000
-const HIDDEN_DISCONNECT_MS = 20000
+const HIDDEN_DISCONNECT_MS = 90000
 
 function wrapAngle(a: number): number {
   let r = (a + Math.PI) % (Math.PI * 2)
@@ -277,7 +277,8 @@ export function createFactoryHubClient(opts: HubClientOptions) {
 
   const scheduleReconnect = () => {
     if (!enabled || pausedForHidden || retryTimer) return
-    const wait = retryMs
+    // Con jitter: tras un despliegue del Hub no reconectan todos a la vez
+    const wait = Math.round(retryMs * (0.5 + Math.random() * 1.5))
     retryMs = Math.min(15000, Math.round(retryMs * 1.6))
     retryTimer = window.setTimeout(() => {
       retryTimer = 0

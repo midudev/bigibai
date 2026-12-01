@@ -405,18 +405,18 @@ export function buildStage(day: number): StageDef {
 
     // --- ACTO 3: LA TORRE DEL REGALO GIGANTE (-X a lo largo de z = 56, y = 25..28) ---
     // Cadena doble de camas elásticas con Bonus #3 flotando en el punto más alto del segundo salto
-    fill(44, 25, 55, 47, 25, 57, B.CREAM)
-    fill(45, 25, 55, 46, 25, 57, B.RED)
+    fill(44, 25, 55, 48, 25, 57, B.CREAM)
+    fill(45, 25, 55, 47, 25, 57, B.RED)
     set(44, 25, 56, B.BOUNCE)
-    def.route.push([46.0, 26, 56.5], [44.5, 26, 56.5])
+    def.route.push([46.5, 26, 56.5], [44.5, 26, 56.5])
 
-    def.bonus.push([41.2, 30.6, 56.5])
+    def.bonus.push([42.2, 30.6, 56.5])
 
     // Plataforma aérea B + caja turbo final + par de galletas quebradizas
-    fill(35, 28, 54, 38, 28, 58, B.CHOC)
-    fill(36, 28, 55, 37, 28, 57, B.GOLD)
+    fill(35, 28, 54, 40, 28, 58, B.CHOC)
+    fill(36, 28, 55, 39, 28, 57, B.GOLD)
     def.crates.push({ x: 36.0, y: 29, z: 56.5, kind: 'turbo', say: '¡Turbo final hacia el regalo!' })
-    def.route.push([37.0, 29, 56.5])
+    def.route.push([38.0, 29, 56.5])
 
     for (const cx of [32.5, 29.5]) {
       def.crumbles.push({ x: cx, y: 28, z: 56.5, hx: 1.2, hz: 1.2 })
