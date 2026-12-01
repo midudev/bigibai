@@ -16,7 +16,8 @@
   // src/utils/crypto.ts usa el módulo `crypto` de Node
   "compatibility_flags": ["nodejs_compat"],
   "observability": {
-    "enabled": true
+    "enabled": true,
+    "redact_query_string": true
   },
   // Rate limiting (src/services/ratelimit.ts). El periodo solo puede ser de 10 o 60 segundos
   // y cada namespace_id tiene que ser único en la cuenta de Cloudflare
