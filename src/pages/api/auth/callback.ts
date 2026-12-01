@@ -7,8 +7,8 @@ const CODE_PATTERN = /^[A-Za-z0-9_-]{16,128}$/
 
 // Función para validar si una ruta es segura
 function isSafeRedirect(path: string): boolean {
-  // Permitir rutas de detalle de premios (/premios/1 .. /premios/24)
-  if (/^\/premios\/[1-9]\d?$/.test(path)) {
+  // Premios (/premios/N) y casillas antiguas (/casilla-N-diciembre, que redirigen a la fábrica)
+  if (/^\/(premios\/[1-9]\d?|casilla-[1-9]\d?-diciembre)$/.test(path)) {
     return true
   }
   // Permitir rutas explícitamente permitidas

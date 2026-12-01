@@ -3,6 +3,7 @@ import type { APIContext } from 'astro'
 import type { JwtPayload } from '@supabase/supabase-js'
 import { createClient } from '@/supabase'
 import { isAdmin } from '@/utils/admin'
+import { CAMPAIGN } from '@/data/campaign'
 
 const protectedRoutes = ['/dashboard', '/admin']
 const redirectRoutes = ['/registro']
@@ -94,6 +95,20 @@ const canonicalHost = defineMiddleware((context, next) => {
   return context.redirect(url.toString(), 308)
 })
 
+// Las antiguas páginas de cada casilla ahora son puertas de la fábrica
+const LEGACY_DOOR_PATH = /^\/casilla-(\d{1,2})-diciembre\/?$/i
+
+const legacyDoors = defineMiddleware((context, next) => {
+  const match = LEGACY_DOOR_PATH.exec(context.url.pathname)
+  if (!match) return next()
+
+  const url = new URL('/fabrica', context.url)
+  url.search = context.url.search
+  const day = Number(match[1])
+  if (day >= 1 && day <= CAMPAIGN.totalDays) url.searchParams.set('puerta', String(day))
+  return context.redirect(url.pathname + url.search, 301)
+})
+
 const blockFormActions = defineMiddleware((context, next) => {
   if (context.request.method === 'POST' && context.url.searchParams.has('_action')) {
     return new Response(null, { status: 404 })
@@ -166,4 +181,4 @@ const auth = defineMiddleware(async (context, next) => {
   return next()
 })
 
-export const onRequest = sequence(securityHeaders, canonicalHost, blockFormActions, auth)
+export const onRequest = sequence(securityHeaders, canonicalHost, legacyDoors, blockFormActions, auth)
