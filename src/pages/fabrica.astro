@@ -186,9 +186,15 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
 
       <div class="hud hud-tools">
         <button type="button" class="pixel-btn" data-room-open>Sala</button>
-        <button type="button" class="pixel-btn" data-mute aria-pressed="true">Sin sonido</button>
-        <button type="button" class="pixel-btn" data-view aria-pressed="false">Cámara</button>
-        <button type="button" class="pixel-btn" data-help>Pausa</button>
+        <button type="button" class="pixel-btn tool-btn" data-mute aria-pressed="true">
+          <i class="tool-icon" aria-hidden="true"></i><span data-label>Sin sonido</span>
+        </button>
+        <button type="button" class="pixel-btn tool-btn" data-view aria-pressed="false">
+          <i class="tool-icon" aria-hidden="true"></i><span>Cámara</span>
+        </button>
+        <button type="button" class="pixel-btn tool-btn" data-help>
+          <i class="tool-icon" aria-hidden="true"></i><span>Pausa</span>
+        </button>
         <button type="button" class="pixel-btn" data-reset>Reiniciar</button>
         <button type="button" class="pixel-btn" data-leave>Abandonar</button>
       </div>
@@ -645,6 +651,33 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
   .hud-tools {
     top: max(10px, env(safe-area-inset-top));
     right: max(10px, env(safe-area-inset-right));
+  }
+  .tool-icon {
+    display: none;
+    width: 20px;
+    height: 20px;
+    filter: drop-shadow(2px 2px 0 #0009);
+  }
+  .tool-icon::before {
+    content: '';
+    display: block;
+    width: 100%;
+    height: 100%;
+    background: currentColor;
+    -webkit-mask: var(--icon) center / contain no-repeat;
+    mask: var(--icon) center / contain no-repeat;
+  }
+  [data-mute] .tool-icon {
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' shape-rendering='crispEdges'%3E%3Cpath d='M0 3h3v4H0zM3 2h1v6H3zM4 1h1v8H4zM6 4h1v2H6zM7 1h1v1H7zM7 8h1v1H7zM8 2h1v6H8z'/%3E%3C/svg%3E");
+  }
+  [data-mute][aria-pressed='true'] .tool-icon {
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' shape-rendering='crispEdges'%3E%3Cpath d='M0 3h3v4H0zM3 2h1v6H3zM4 1h1v8H4zM6 3h1v1H6zM9 3h1v1H9zM7 4h2v2H7zM6 6h1v1H6zM9 6h1v1H9z'/%3E%3C/svg%3E");
+  }
+  [data-view] .tool-icon {
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' shape-rendering='crispEdges'%3E%3Cpath fill-rule='evenodd' d='M0 2h10v7H0zM2 1h3v1H2zM3 4h4v4H3zM4 5h2v2H4z'/%3E%3C/svg%3E");
+  }
+  [data-help] .tool-icon {
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' shape-rendering='crispEdges'%3E%3Cpath d='M2 1h2v8H2zM6 1h2v8H6z'/%3E%3C/svg%3E");
   }
 
   .crosshair {
@@ -1672,14 +1705,49 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     visibility: visible;
   }
 
-  @media (max-width: 760px), (max-height: 520px) and (pointer: coarse) {
+  /* Tablet y móvil: arriba solo iconos; Sala, Reiniciar y Abandonar pasan al menú de pausa */
+  @media (max-width: 1100px), (max-height: 520px) and (pointer: coarse) {
     .hud-head {
       flex-wrap: nowrap;
-      gap: 6px;
-      max-width: calc(100% - 136px);
+      max-width: calc(100% - 164px);
     }
     .hud-head h1 {
       display: none;
+    }
+    .stats {
+      white-space: nowrap;
+    }
+    .hud-tools [data-room-open],
+    .hud-tools [data-reset],
+    .hud-tools [data-leave] {
+      display: none;
+    }
+    .hud-tools .tool-btn {
+      width: 40px;
+      padding: 0;
+    }
+    .tool-btn span {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    .tool-icon {
+      display: block;
+    }
+    .is-paused .hud-tools {
+      display: none;
+    }
+    .start-tools {
+      display: flex;
+    }
+  }
+  @media (max-width: 760px), (max-height: 520px) and (pointer: coarse) {
+    .hud-head {
+      gap: 6px;
+      max-width: calc(100% - 146px);
     }
     .hud-head .pixel-btn,
     .hud-tools .pixel-btn {
@@ -1687,32 +1755,24 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
       padding: 6px 8px;
       font-size: 8px;
     }
+    .hud-tools .tool-btn {
+      width: 36px;
+      padding: 0;
+    }
+    .tool-icon {
+      width: 18px;
+      height: 18px;
+    }
     .stats {
       gap: 7px;
       padding: 5px 7px;
       font-size: 8px;
-      white-space: nowrap;
     }
     .stats li {
       gap: 4px;
     }
     .hud-tools {
-      top: max(10px, env(safe-area-inset-top));
-      right: max(10px, env(safe-area-inset-right));
-      flex-direction: row;
       gap: 6px;
-    }
-    .hud-tools [data-room-open],
-    .hud-tools [data-mute],
-    .hud-tools [data-reset],
-    .hud-tools [data-leave] {
-      display: none;
-    }
-    .is-paused .hud-tools {
-      display: none;
-    }
-    .start-tools {
-      display: flex;
     }
     .stage-hud {
       top: calc(max(10px, env(safe-area-inset-top)) + 48px);
@@ -1738,13 +1798,17 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
   @media (max-width: 460px) {
     .hud-head {
       gap: 4px;
-      max-width: calc(100% - 126px);
+      max-width: calc(100% - 140px);
     }
     .hud-head .pixel-btn,
     .hud-tools .pixel-btn {
       min-height: 34px;
       padding: 5px 6px;
       font-size: 7.5px;
+    }
+    .hud-tools .tool-btn {
+      width: 34px;
+      padding: 0;
     }
     .stats {
       gap: 5px;
@@ -1763,6 +1827,9 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     }
   }
   @media (max-height: 520px) and (pointer: coarse) {
+    .is-paused .stats {
+      visibility: hidden;
+    }
     .hud-pad {
       bottom: max(10px, env(safe-area-inset-bottom));
       gap: 8px;
@@ -2203,7 +2270,8 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
   const audio = createAudio(readJson<string>(SOUND_KEY, 'off') !== 'on')
   const paintMute = () => {
     for (const btn of root.querySelectorAll<HTMLElement>('[data-mute]')) {
-      btn.textContent = audio.muted ? 'Sin sonido' : 'Sonido'
+      const label = btn.querySelector<HTMLElement>('[data-label]') ?? btn
+      label.textContent = audio.muted ? 'Sin sonido' : 'Sonido'
       btn.setAttribute('aria-pressed', String(audio.muted))
     }
   }
