@@ -203,7 +203,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
       <span class="stick" aria-hidden="true"><i></i></span>
 
       <div class="hud hud-pad">
-        <button type="button" class="pixel-btn pad-mode" data-mode aria-pressed="false">Picar</button>
+        <button type="button" class="pixel-btn pad-mode" data-mode aria-pressed="false">Poner</button>
         <button type="button" class="pixel-btn pad-circle pad-special" data-special>Giro</button>
         <div class="pad-row">
           <button type="button" class="pixel-btn pad-circle pad-action" data-action>Picar</button>
@@ -375,13 +375,13 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
             </div>
           </div>
           <label class="room-field">
-            <span>Sala privada (opcional)</span>
+            <span>Sala privada (vacía = pública)</span>
             <div class="room-code-row">
               <input
                 type="text"
                 maxlength="12"
                 autocomplete="off"
-                placeholder="Vacío = sala pública"
+                placeholder="Código"
                 data-room-code
               />
               <button type="button" class="pixel-btn" data-room-random title="Generar código privado">Crear</button>
@@ -438,6 +438,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     user-select: none;
     -webkit-user-select: none;
     -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
   }
   .factory :global(button),
@@ -757,6 +758,11 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
   .is-paused .hud-emotes-touch,
   .in-stage .hud-emotes-touch {
     display: none;
+  }
+  @media (pointer: coarse) {
+    .is-ready.is-paused:not(.has-prize) .hud-bottom {
+      visibility: hidden;
+    }
   }
   .hud-emotes-touch {
     left: max(12px, env(safe-area-inset-left));
@@ -1997,7 +2003,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     gap: 8px;
     flex-wrap: wrap;
   }
-  .room-swatch {
+  .room-colors :global(.room-swatch) {
     width: 26px;
     height: 26px;
     padding: 0;
@@ -2005,7 +2011,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     cursor: pointer;
     box-shadow: inset 2px 2px 0 #ffffff55;
   }
-  .room-swatch[aria-checked='true'] {
+  .room-colors :global(.room-swatch[aria-checked='true']) {
     outline: 3px solid #ffd24a;
     outline-offset: 2px;
   }
@@ -2034,7 +2040,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     border: 3px solid #000;
     background: #071230;
   }
-  .room-list-empty {
+  .room-list :global(.room-list-empty) {
     grid-column: 1 / -1;
     margin: 4px 0;
     color: #93a7d6;
@@ -2085,7 +2091,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     .room-field input {
       font-size: 16px;
     }
-    .room-swatch {
+    .room-colors :global(.room-swatch) {
       width: 34px;
       height: 34px;
     }
@@ -2207,6 +2213,14 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
   const emoteToggle = $('[data-emote-toggle]')
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches
   const touch = matchMedia('(pointer: coarse), (hover: none)').matches
+  const buzz = (pattern: number | number[]) => {
+    if (touch && !reducedMotion) navigator.vibrate?.(pattern)
+  }
+  // En móvil se juega a pantalla completa: sin barras del navegador ni gestos que saquen de la partida
+  const immersive = () => {
+    if (!touch || document.fullscreenElement || !document.documentElement.requestFullscreen) return
+    document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {})
+  }
   let factory: Factory | null = null
   let toastTimer = 0
   let cardTimer = 0
@@ -2276,7 +2290,11 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     }
   }
   paintMute()
-  document.addEventListener('visibilitychange', () => audio.setActive(!document.hidden))
+  document.addEventListener('visibilitychange', () => {
+    audio.setActive(!document.hidden)
+    // Al cambiar de app el móvil no avisa de que se soltó el dedo: se pausa para no volver con el stick pulsado
+    if (document.hidden && touch && root.classList.contains('is-playing')) setPaused(true)
+  })
 
   const say = (text: string, sound?: Sfx) => {
     toast.textContent = text
@@ -2384,7 +2402,6 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
   }
   const setPlacing = (value: boolean) => {
     placing = value
-    modeButton.textContent = value ? 'Poner' : 'Picar'
     modeButton.setAttribute('aria-pressed', String(value))
     syncActionLabel()
     factory?.setPlacing(value)
@@ -2843,12 +2860,15 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     } else if (event.type === 'hud') paintHud(event.hud)
     else if (event.type === 'say') say(event.text)
     else if (event.type === 'hurt') {
+      buzz(35)
       hurt.classList.remove('is-on')
       requestAnimationFrame(() => hurt.classList.add('is-on'))
     } else if (event.type === 'lose') {
+      buzz([60, 40, 120])
       audio.play('lose')
       showResult(true)
     } else if (event.type === 'win') {
+      buzz([30, 50, 30, 50, 90])
       const { day } = event
       const seconds = Math.round((performance.now() - stageStart) / 1000)
       const entry = (stats[day] ??= { tries: 1, wins: 0, best: 0 })
@@ -2895,6 +2915,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
       factory?.pick(Number(data.block))
       if (touch) setPlacing(true)
     } else if ('play' in data) {
+      immersive()
       resume()
       // Solo en desarrollo: ?fase=N entra directamente en una fase, una sola vez
       const params = new URLSearchParams(location.search)
@@ -2907,6 +2928,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     } else if (data.door) {
       if (stageDay) return
       const day = Number(data.door)
+      immersive()
       resume()
       behindIris(() => factory?.goToDoor(day))
     } else if (data.stat) raise(data.stat as StatId)

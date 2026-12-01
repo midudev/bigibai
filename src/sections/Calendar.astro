@@ -33,24 +33,22 @@ const factoryStates = Object.fromEntries(
 
   <Container class="advent-inner">
     <div class="advent-copy">
-      <SectionHeading
-        as="h2"
-        id="advent-title"
-        eyebrow={`Del 1 al 24 de diciembre de ${CAMPAIGN.year}`}
-      >
-        <Fragment slot="title">
-          24 días.
-          <br />
-          Una puerta
-          <br />
-          a la ilusión.
-        </Fragment>
-      </SectionHeading>
-      <p class="advent-description">
-        Cada día, una nueva casilla.
-        <br />
-        ¿Qué habrá al otro lado?
-      </p>
+      <div class="advent-header">
+        <SectionHeading
+          as="h2"
+          id="advent-title"
+          eyebrow={`Del 1 al 24 de diciembre de ${CAMPAIGN.year}`}
+        >
+          <Fragment slot="title">
+            24 días.
+            <br />
+            Una puerta{' '}<br class="advent-break-desktop" />a la ilusión.
+          </Fragment>
+        </SectionHeading>
+        <p class="advent-description">
+          Cada día, una nueva casilla.{' '}<br class="advent-break-desktop" />¿Qué habrá al otro lado?
+        </p>
+      </div>
       <div class="advent-progress">
         <span
           class="progress-ring"
@@ -74,25 +72,27 @@ const factoryStates = Object.fromEntries(
           </span>
         </p>
       </div>
-      {experienceEnabled && currentDay > 0 && (
-        <Button size="lg" href={`/fabrica?puerta=${currentDay}`} rel="nofollow" data-door-day={currentDay}>
-          Abrir la puerta de hoy
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            aria-hidden="true"
-          >
-            <path d="M5 12h14M12 5l7 7-7 7" />
-          </svg>
-        </Button>
-      )}
-      <div class="advent-factory-cta">
-        <Button href="/fabrica" variant="secondary">Explorar la fábrica en 3D</Button>
-        <FactoryOnline variant="compact" />
+      <div class="advent-actions">
+        {experienceEnabled && currentDay > 0 && (
+          <Button size="lg" href={`/fabrica?puerta=${currentDay}`} rel="nofollow" data-door-day={currentDay}>
+            Abrir la puerta de hoy
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              aria-hidden="true"
+            >
+              <path d="M5 12h14M12 5l7 7-7 7" />
+            </svg>
+          </Button>
+        )}
+        <div class="advent-factory-cta">
+          <Button href="/fabrica" variant="secondary">Explorar la fábrica en 3D</Button>
+          <FactoryOnline variant="compact" />
+        </div>
       </div>
       <p class="advent-note">
         Se abren a las 00:00 h, hora peninsular española. Los juegos son opcionales.
@@ -207,8 +207,8 @@ const factoryStates = Object.fromEntries(
 
     const bootBackground = async () => {
       if (disposed || booting || factory || !bgStage || !canvas) return
-      const conn = (navigator as { connection?: { saveData?: boolean } }).connection
-      if (conn?.saveData) return
+      const nav = navigator as { connection?: { saveData?: boolean }; deviceMemory?: number }
+      if (nav.connection?.saveData || (nav.deviceMemory ?? 8) <= 2) return
       booting = true
       try {
         const { createFactory } = await import('@/factory/engine')
@@ -451,6 +451,10 @@ const factoryStates = Object.fromEntries(
     gap: 26px;
     text-shadow: 0 2px 18px #020a24b3;
   }
+  .advent-header,
+  .advent-actions {
+    display: contents;
+  }
   .advent-copy :global(.ui-heading) {
     font-size: clamp(30px, 3vw, 40px);
   }
@@ -544,22 +548,117 @@ const factoryStates = Object.fromEntries(
   }
 
   @media (max-width: 1050px) {
+    .advent-section {
+      padding-block: 68px;
+    }
+    .advent-bg-scrim {
+      background: radial-gradient(
+        ellipse 92% 62% at 50% 24%,
+        #051133d9 0%,
+        #06143a8c 54%,
+        #06143a33 100%
+      );
+    }
     .advent-inner {
       grid-template-columns: 1fr;
+      gap: 44px;
     }
     .advent-copy {
-      max-width: 420px;
+      width: 100%;
+      max-width: 700px;
+      margin-inline: auto;
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-areas:
+        'header progress'
+        'actions actions'
+        'note note';
+      align-items: center;
+      gap: 20px 32px;
+    }
+    .advent-header {
+      display: grid;
+      grid-area: header;
+      justify-items: start;
+      gap: 12px;
+    }
+    .advent-copy :global(.ui-heading) {
+      font-size: clamp(32px, 4.2vw, 40px);
+    }
+    .advent-break-desktop {
+      display: none;
+    }
+    .advent-progress {
+      grid-area: progress;
+      width: auto;
+      padding: 6px 0 6px 28px;
+      border-block: none;
+      border-left: 1px solid var(--border-subtle);
+    }
+    .advent-actions {
+      grid-area: actions;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px 16px;
+      width: 100%;
+      padding-top: 22px;
+      border-top: 1px solid var(--border-subtle);
+    }
+    .advent-factory-cta {
+      flex-direction: row;
+      align-items: center;
+      gap: 14px;
+    }
+    .advent-factory-cta :global(.ui-button) {
+      min-height: 52px;
+    }
+    .advent-note {
+      grid-area: note;
     }
   }
   @media (max-width: 760px) {
     .advent-section {
       padding-block: 55px;
     }
+    .advent-inner {
+      gap: 36px;
+    }
     .advent-copy {
-      gap: 22px;
+      max-width: 100%;
+      grid-template-columns: 1fr;
+      grid-template-areas:
+        'header'
+        'progress'
+        'actions'
+        'note';
+      gap: 20px;
+    }
+    .advent-copy :global(.ui-heading) {
+      font-size: clamp(28px, 7.5vw, 34px);
     }
     .advent-description {
       font-size: 14px;
+    }
+    .advent-progress {
+      width: 100%;
+      padding: 18px 0;
+      border-left: none;
+      border-block: 1px solid var(--border-subtle);
+    }
+    .advent-actions {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 12px;
+      padding-top: 0;
+      border-top: none;
+    }
+    .advent-factory-cta {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+    }
+    .advent-factory-cta :global(.ui-button) {
+      min-height: 46px;
     }
   }
 </style>

@@ -1,4 +1,5 @@
 import type { BufferGeometry } from 'three'
+import { yieldToMain } from './tasks'
 import { Voxels } from './voxels'
 import type { DoorSlot } from './world'
 
@@ -13,18 +14,20 @@ const UV_COORD = 0.5 / 16
 const LIT = 0.5
 
 // La figura de chocolate de cada día, de imagen a relieve de vóxeles: más gruesa en el centro, como el chocolate moldeado
+let reader: CanvasRenderingContext2D | null = null
+
 export async function loadFigure(day: number, rows: number) {
   const img = new Image()
   img.src = `/2026/chocolates/${day}.webp`
   await img.decode()
+  await yieldToMain()
   const voxel = HEIGHT / rows
   const k = Math.min(rows / img.naturalHeight, MAX_WIDTH / voxel / img.naturalWidth)
   const w = Math.max(1, Math.round(img.naturalWidth * k))
   const h = Math.max(1, Math.round(img.naturalHeight * k))
-  const canvas = document.createElement('canvas')
-  canvas.width = w
-  canvas.height = h
-  const g = canvas.getContext('2d', { willReadFrequently: true })!
+  const g = (reader ??= document.createElement('canvas').getContext('2d', { willReadFrequently: true })!)
+  g.canvas.width = w
+  g.canvas.height = h
   g.drawImage(img, 0, 0, w, h)
   return buildFigure(g.getImageData(0, 0, w, h).data, w, h, voxel)
 }

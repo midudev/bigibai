@@ -54,6 +54,7 @@ import type { StageDef, StageKind, Weapon } from './stages'
 import type { Models, StageCtx, StageHud, StageRuntime, StageSound } from './actors'
 import { createPeersRenderer } from './peers'
 import { figureAnchor, loadFigure } from './figures'
+import { wait, yieldToMain } from './tasks'
 import type { EmoteId, LocalPose, RemotePeer } from './multiplayer'
 
 // Campo de las fases de naves (mismo valor que en stages.ts para no importarlo al arrancar)
@@ -407,9 +408,11 @@ export async function createFactory(opts: FactoryOptions) {
     isMobile &&
     ((navigator.hardwareConcurrency || 4) <= 4 ||
       ((navigator as { deviceMemory?: number }).deviceMemory ?? 4) <= 4)
+  // Fondo de la portada en móvil: calidad mínima para no lastrar la página
+  const lite = preview && isMobile
   const maxDpr = Math.min(
     window.devicePixelRatio || 1,
-    preview ? (isMobile ? 1 : 1.25) : isMobile ? (lowEnd ? 1.25 : 1.5) : 2
+    lite ? 0.5 : preview ? 1.25 : isMobile ? (lowEnd ? 1.25 : 1.5) : 2
   )
   let dpr = maxDpr
   const renderer = new WebGLRenderer({
@@ -417,9 +420,10 @@ export async function createFactory(opts: FactoryOptions) {
     antialias: !isMobile && maxDpr < 2,
     alpha: false,
     stencil: false,
-    powerPreference: 'high-performance',
+    powerPreference: preview ? 'low-power' : 'high-performance',
   })
   renderer.setPixelRatio(dpr)
+  renderer.debug.checkShaderErrors = import.meta.env.DEV
   renderer.toneMapping = ACESFilmicToneMapping
   renderer.toneMappingExposure = 1.14
 
@@ -432,7 +436,7 @@ export async function createFactory(opts: FactoryOptions) {
   camera.rotation.order = 'YXZ'
   scene.add(camera)
 
-  const aniso = Math.min(isMobile ? 2 : 4, renderer.capabilities.getMaxAnisotropy())
+  const aniso = Math.min(lite ? 1 : isMobile ? 2 : 4, renderer.capabilities.getMaxAnisotropy())
   const { canvas: blockCanvas, arrayTex: blockArrayTex } = blockAtlas()
   blockArrayTex.anisotropy = aniso
   const propTex = pixelTexture(16, (_x, _y, rand) => 0.86 + rand() * 0.14)
@@ -443,7 +447,7 @@ export async function createFactory(opts: FactoryOptions) {
   const ambient = { value: new Color(1, 1, 1) }
   const lampBase = new Color(0, 0, 0)
   const lamp = { value: new Color(0, 0, 0) }
-  const shadowSize = preview ? (isMobile ? 512 : 1024) : isMobile ? (lowEnd ? 512 : 768) : 2048
+  const shadowSize = lite ? 16 : preview ? 1024 : isMobile ? (lowEnd ? 512 : 768) : 2048
   // RedFormat (R8, 1 byte/px en vez de RGBA8 4 bytes/px) y sin mipmaps: ahorra 12 MB de VRAM
   const shadowTarget = new WebGLRenderTarget(shadowSize, shadowSize, {
     format: RedFormat,
@@ -729,6 +733,7 @@ export async function createFactory(opts: FactoryOptions) {
   }
 
   // Mundo: la fábrica generada más los cambios guardados del jugador
+  await yieldToMain()
   const world = generate()
   const hubBlocks = world.blocks
   const SPOT = world.spots
@@ -1909,8 +1914,10 @@ export async function createFactory(opts: FactoryOptions) {
     }
   }
 
+  await yieldToMain()
   // Pórticos de las puertas, adornos de la isla y bombillas que titilan cada una a su ritmo
   const porchParts = buildPorches(slots)
+  await yieldToMain()
   const decorParts = buildDecor(original, world.lights, world.wheels, lowEnd)
   const porches = castShadow(fixed(new Mesh(porchParts.porches, matProp)))
   const decor = castShadow(fixed(new Mesh(decorParts.decor, matProp)))
@@ -2136,6 +2143,7 @@ export async function createFactory(opts: FactoryOptions) {
   numGeo.setAttribute('aPulse', new BufferAttribute(nPulse, 1))
   numGeo.setIndex(new BufferAttribute(nIdx, 1))
   let disposed = false
+  await yieldToMain()
   const { tex: atlas, canvas: atlasCanvas } = badgeAtlas(states)
   const numMat = new ShaderMaterial({
     uniforms: {
@@ -2205,8 +2213,12 @@ export async function createFactory(opts: FactoryOptions) {
   updateBeacon()
   const bootX = save?.p?.length === 5 && save.p.every(Number.isFinite) ? save.p[0] : world.spawn.x
   const bootZ = save?.p?.length === 5 && save.p.every(Number.isFinite) ? save.p[2] : world.spawn.z
-  rebuildWorld(undefined, true, [bootX, bootZ])
+  await yieldToMain()
+  rebuildWorld(undefined, false, [bootX, bootZ])
   hubSunDir.copy(sunDir)
+  await yieldToMain()
+  buildLiquid()
+  await yieldToMain()
 
   // Todos los objetos móviles de la fábrica (regalos, monedas, reliquias, avión, Ibai y dragón) en 1 solo BatchedMesh
   const GIFTS = 12
@@ -2295,7 +2307,7 @@ export async function createFactory(opts: FactoryOptions) {
     p.set(f.x, f.y + (reducedMotion ? 0 : Math.sin(time * 1.4 + i) * 0.1), f.z)
     figureBatch.setMatrixAt(id, m4.compose(p, q, one))
   }
-  void Promise.allSettled(slots.map((slot) => loadFigure(slot.day, preview ? 20 : lowEnd ? 24 : 32))).then((results) => {
+  if (!lite) void Promise.allSettled(slots.map((slot) => loadFigure(slot.day, preview ? 20 : lowEnd ? 24 : 32))).then((results) => {
     const geos = results.map((r) => (r.status === 'fulfilled' ? r.value : null))
     const ready = geos.filter((geo) => geo !== null)
     if (disposed || !ready.length) {
@@ -3730,9 +3742,30 @@ export async function createFactory(opts: FactoryOptions) {
   const shadowMat = new MeshBasicMaterial({ side: BackSide, colorWrite: false, fog: false })
   const shadowBias = new Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1)
   const focus = new Vector3()
-  let shadows = true
+  let shadows = !lite
   let shadowDirty = true
   disposables.push(shadowMat)
+  // Los shaders se enlazan en paralelo; la pasada de sombras usa otro material y otro destino
+  const compileShaders = () => {
+    const ready: Promise<unknown>[] = [renderer.compileAsync(scene, camera)]
+    if (shadows) {
+      const casters: [Mesh, Mesh['material']][] = []
+      scene.traverse((obj) => {
+        const mesh = obj as Mesh
+        if (mesh.isMesh && obj.layers.test(sunCam.layers)) casters.push([mesh, mesh.material])
+      })
+      const root = new Group()
+      root.traverse = (callback) => {
+        for (const [mesh] of casters) callback(mesh)
+      }
+      for (const [mesh] of casters) mesh.material = shadowMat
+      renderer.setRenderTarget(shadowTarget)
+      ready.push(renderer.compileAsync(root, sunCam, scene))
+      renderer.setRenderTarget(null)
+      for (const [mesh, material] of casters) mesh.material = material
+    }
+    return Promise.race([Promise.all(ready), wait(4000)])
+  }
   // Precompila matFoe y SpriteMaterial al arrancar para evitar tirones en el primer golpe a un jefe
   if (!preview) {
     const warmFoe = new Mesh(handCubeGeo, matFoe)
@@ -3741,11 +3774,11 @@ export async function createFactory(opts: FactoryOptions) {
     const warmSprite = new Sprite(warmSpriteMat)
     warmSprite.position.set(0, -999, 0)
     scene.add(warmFoe, warmSprite)
-    renderer.compile(scene, camera)
+    await compileShaders()
     scene.remove(warmFoe, warmSprite)
     warmSpriteMat.dispose()
   } else {
-    renderer.compile(scene, camera)
+    await compileShaders()
   }
 
   let renderFrame = 0
@@ -3842,7 +3875,7 @@ export async function createFactory(opts: FactoryOptions) {
       last = now
       return
     }
-    if (paused && isMobile && !flyState && now - lastPausedRender < 48) {
+    if (paused && isMobile && !flyState && now - lastPausedRender < (lite ? 60 : 48)) {
       last = now
       return
     }
