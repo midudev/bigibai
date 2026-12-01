@@ -54,5 +54,15 @@ export default defineConfig({
         '@': path.resolve('./src'),
       },
     },
+    build: {
+      rolldownOptions: {
+        output: {
+          // three.js en su propio chunk: un cambio en el juego no obliga a volver a descargarlo
+          codeSplitting: {
+            groups: [{ name: 'three', test: /[\\/]node_modules[\\/]three[\\/]/ }],
+          },
+        },
+      },
+    },
   },
 })
