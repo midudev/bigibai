@@ -72,8 +72,9 @@ export interface HubClientOptions {
 const FLAG_GROUND = 1
 const FLAG_LIQUID = 2
 const FLAG_STAGE = 4
-const TICK_MS = 100 // 10 Hz
-const KEEPALIVE_MS = 4500
+const TICK_MS = 150 // ~6.7 Hz (alineado con POSE_BATCH_MS en el servidor)
+const KEEPALIVE_MS = 25000
+const HIDDEN_DISCONNECT_MS = 20000
 
 function wrapAngle(a: number): number {
   let r = (a + Math.PI) % (Math.PI * 2)
@@ -107,10 +108,13 @@ export function createFactoryHubClient(opts: HubClientOptions) {
   let ws: WebSocket | null = null
   let enabled = false
   let room = 'public'
+  let requestedRoom = 'public'
   let color = 0
   let retryMs = 1200
   let retryTimer = 0
   let tickTimer = 0
+  let hiddenTimer = 0
+  let pausedForHidden = false
   let lastSentAt = 0
   let lastPose: LocalPose | null = null
   let state: HubState = {
@@ -127,6 +131,13 @@ export function createFactoryHubClient(opts: HubClientOptions) {
   const emitState = (patch: Partial<HubState>) => {
     state = { ...state, ...patch, count: state.status === 'online' ? peers.size + 1 : 1 }
     opts.onStateChange(state)
+  }
+
+  const clearHiddenTimer = () => {
+    if (hiddenTimer) {
+      window.clearTimeout(hiddenTimer)
+      hiddenTimer = 0
+    }
   }
 
   const clearTimers = () => {
@@ -156,18 +167,23 @@ export function createFactoryHubClient(opts: HubClientOptions) {
     const pose = opts.getPose()
     if (!pose) return
     const now = performance.now()
-    const moved =
-      !lastPose ||
-      Math.abs(pose.x - lastPose.x) > 0.02 ||
-      Math.abs(pose.y - lastPose.y) > 0.02 ||
-      Math.abs(pose.z - lastPose.z) > 0.02 ||
-      Math.abs(wrapAngle(pose.yaw - lastPose.yaw)) > 0.03 ||
-      Math.abs(pose.pitch - lastPose.pitch) > 0.04 ||
-      pose.onGround !== lastPose.onGround ||
-      pose.inLiquid !== lastPose.inLiquid ||
-      pose.inStage !== lastPose.inStage ||
-      Math.abs(pose.speed - lastPose.speed) > 0.2
-    if (!force && !moved && now - lastSentAt < KEEPALIVE_MS) return
+    // Dentro de una fase nadie en el hub ve el movimiento: solo avisar del cambio de estado o keepalive
+    if (!force && pose.inStage && lastPose?.inStage) {
+      if (now - lastSentAt < KEEPALIVE_MS) return
+    } else {
+      const moved =
+        !lastPose ||
+        Math.abs(pose.x - lastPose.x) > 0.02 ||
+        Math.abs(pose.y - lastPose.y) > 0.02 ||
+        Math.abs(pose.z - lastPose.z) > 0.02 ||
+        Math.abs(wrapAngle(pose.yaw - lastPose.yaw)) > 0.03 ||
+        Math.abs(pose.pitch - lastPose.pitch) > 0.04 ||
+        pose.onGround !== lastPose.onGround ||
+        pose.inLiquid !== lastPose.inLiquid ||
+        pose.inStage !== lastPose.inStage ||
+        Math.abs(pose.speed - lastPose.speed) > 0.2
+      if (!force && !moved && now - lastSentAt < KEEPALIVE_MS) return
+    }
     lastSentAt = now
     if (!lastPose) lastPose = { ...pose }
     else {
@@ -201,12 +217,12 @@ export function createFactoryHubClient(opts: HubClientOptions) {
   }
 
   const scheduleReconnect = () => {
-    if (!enabled || retryTimer) return
+    if (!enabled || pausedForHidden || retryTimer) return
     const wait = retryMs
     retryMs = Math.min(15000, Math.round(retryMs * 1.6))
     retryTimer = window.setTimeout(() => {
       retryTimer = 0
-      if (enabled) openSocket(room)
+      if (enabled && !pausedForHidden) openSocket(requestedRoom)
     }, wait)
   }
 
@@ -218,6 +234,11 @@ export function createFactoryHubClient(opts: HubClientOptions) {
 
     if (!enabled || !opts.wsUrl) {
       emitState({ status: 'offline', label: 'Sin conexión', selfId: 0 })
+      return
+    }
+    if (document.hidden) {
+      pausedForHidden = true
+      emitState({ status: 'offline', label: 'En pausa', selfId: 0 })
       return
     }
 
@@ -251,7 +272,6 @@ export function createFactoryHubClient(opts: HubClientOptions) {
 
     socket.onopen = () => {
       if (ws !== socket) return
-      retryMs = 1200
       lastPose = null
       sendPoseIfNeeded(true)
       tickTimer = window.setInterval(() => sendPoseIfNeeded(false), TICK_MS)
@@ -296,6 +316,8 @@ export function createFactoryHubClient(opts: HubClientOptions) {
       }
 
       if (msg.t === 'welcome') {
+        retryMs = 1200
+        room = String(msg.room || targetRoom)
         peers.clear()
         const list = Array.isArray(msg.peers) ? msg.peers : []
         for (const p of list) {
@@ -388,18 +410,46 @@ export function createFactoryHubClient(opts: HubClientOptions) {
       clearTimers()
       peers.clear()
       opts.onPeersChange(peers)
-      emitState({ status: 'offline', label: enabled ? 'Reconectando…' : 'Desconectado', selfId: 0 })
-      if (enabled) scheduleReconnect()
+      emitState({ status: 'offline', label: enabled && !pausedForHidden ? 'Reconectando…' : 'Desconectado', selfId: 0 })
+      if (enabled && !pausedForHidden) scheduleReconnect()
     }
   }
+
+  const onVisibilityChange = () => {
+    if (!enabled) return
+    if (document.hidden) {
+      if (hiddenTimer || pausedForHidden) return
+      hiddenTimer = window.setTimeout(() => {
+        hiddenTimer = 0
+        if (!enabled || !document.hidden) return
+        pausedForHidden = true
+        clearTimers()
+        closeSocket()
+        peers.clear()
+        opts.onPeersChange(peers)
+        emitState({ status: 'offline', label: 'En pausa', selfId: 0 })
+      }, HIDDEN_DISCONNECT_MS)
+    } else {
+      clearHiddenTimer()
+      if (pausedForHidden) {
+        pausedForHidden = false
+        retryMs = 1200
+        openSocket(requestedRoom)
+      }
+    }
+  }
+  document.addEventListener('visibilitychange', onVisibilityChange)
 
   return {
     connect(config: { room?: string; color: number }) {
       enabled = true
-      room = config.room?.trim() || 'public'
+      pausedForHidden = false
+      clearHiddenTimer()
+      requestedRoom = config.room?.trim() || 'public'
+      room = requestedRoom
       color = config.color
       retryMs = 1200
-      openSocket(room)
+      openSocket(requestedRoom)
     },
     updateColor(nextColor: number) {
       color = nextColor
@@ -418,6 +468,8 @@ export function createFactoryHubClient(opts: HubClientOptions) {
     },
     disconnect() {
       enabled = false
+      pausedForHidden = false
+      clearHiddenTimer()
       clearTimers()
       closeSocket()
       peers.clear()
@@ -427,9 +479,12 @@ export function createFactoryHubClient(opts: HubClientOptions) {
     getState: () => state,
     dispose() {
       enabled = false
+      pausedForHidden = false
+      clearHiddenTimer()
       clearTimers()
       closeSocket()
       peers.clear()
+      document.removeEventListener('visibilitychange', onVisibilityChange)
     },
   }
 }

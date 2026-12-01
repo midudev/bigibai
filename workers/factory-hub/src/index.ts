@@ -7,9 +7,14 @@ const MAX_COLOR = 7
 const EMOTE_COOLDOWN_MS = 1100
 const POSE_COOLDOWN_MS = 50
 const PROFILE_COOLDOWN_MS = 1000
-const POSE_BATCH_MS = 100
+const POSE_BATCH_MS = 150
 const POSE_ENTRY_BYTES = 20
-// El cliente manda 10 poses/s: por encima de esto es un script inundando la sala
+const FLAG_STAGE = 4
+// Si la sala está llena, un cliente sin mensajes durante 2 min (pestaña oculta o socket muerto) libera hueco
+const IDLE_REAP_MS = 120_000
+const SHARD_DECAY_MS = 60_000
+const MAX_SHARD_PROBES = 16
+// El cliente manda ~7 poses/s (10 en pestañas previas): por encima de esto es un script inundando la sala
 const MAX_MESSAGES_PER_SECOND = 40
 // Una misma IP no puede llenar una sala pública con bots; el resto de sus conexiones van a otra sala
 const MAX_PEERS_PER_IP = 4
@@ -103,6 +108,7 @@ interface PeerAttachment {
   speed: number
   flags: number
   lastPoseAt: number
+  lastSeenAt?: number
   lastEmoteAt: number
   lastProfileAt?: number
   batch?: boolean
@@ -131,21 +137,114 @@ function sanitizePrivateCode(raw: string): string {
     .slice(0, 12)
 }
 
-function parseRoom(raw: string | null): { id: string; label: string; isPublic: boolean; shard: number } {
+interface ParsedRoom {
+  id: string
+  label: string
+  isPublic: boolean
+  shard: number
+  auto: boolean
+}
+
+function parseRoom(raw: string | null): ParsedRoom {
   const value = (raw ?? '').trim()
   if (!value || value.toLowerCase() === 'public') {
-    return { id: 'hub-1', label: 'Pública 1', isPublic: true, shard: 1 }
+    return { id: 'hub-1', label: 'Pública 1', isPublic: true, shard: 1, auto: true }
   }
   const publicMatch = /^hub-(\d+)$/i.exec(value)
   if (publicMatch) {
     const shard = Math.min(MAX_PUBLIC_SHARDS, Math.max(1, Number(publicMatch[1]) || 1))
-    return { id: `hub-${shard}`, label: `Pública ${shard}`, isPublic: true, shard }
+    return { id: `hub-${shard}`, label: `Pública ${shard}`, isPublic: true, shard, auto: false }
   }
   const code = sanitizePrivateCode(value)
   if (code.length >= 2) {
-    return { id: `priv-${code}`, label: code, isPublic: false, shard: 0 }
+    return { id: `priv-${code}`, label: code, isPublic: false, shard: 0, auto: false }
   }
-  return { id: 'hub-1', label: 'Pública 1', isPublic: true, shard: 1 }
+  return { id: 'hub-1', label: 'Pública 1', isPublic: true, shard: 1, auto: true }
+}
+
+// Pista por isolate del shard público activo para evitar que cada visita recorra hub-1..hub-N
+let activePublicShard = 1
+let activeShardResetAt = 0
+
+function rejectAllFull(): Response {
+  const pair = new WebSocketPair()
+  const client = pair[0]
+  const server = pair[1]
+  server.accept()
+  server.send(JSON.stringify({ t: 'full', room: `hub-${MAX_PUBLIC_SHARDS}`, next: null }))
+  server.close(4001, 'Room full')
+  return new Response(null, { status: 101, webSocket: client } as ResponseInit & { webSocket: WebSocket })
+}
+
+function forwardToRoom(request: Request, env: Env, room: ParsedRoom, ip: string): Promise<Response> {
+  const stub = env.FACTORY_ROOM.get(env.FACTORY_ROOM.idFromName(room.id))
+  const nextUrl = new URL(request.url)
+  nextUrl.searchParams.set('roomId', room.id)
+  nextUrl.searchParams.set('roomLabel', room.label)
+  nextUrl.searchParams.set('isPublic', room.isPublic ? '1' : '0')
+  nextUrl.searchParams.set('shard', String(room.shard))
+  nextUrl.searchParams.set('auto', room.auto ? '1' : '0')
+  nextUrl.searchParams.set('ip', ip)
+  return stub.fetch(new Request(nextUrl.toString(), request))
+}
+
+async function assignPublicRoom(request: Request, env: Env, ip: string): Promise<Response> {
+  const now = Date.now()
+  let startShard = activePublicShard
+  if (activePublicShard > 1 && now - activeShardResetAt >= SHARD_DECAY_MS) {
+    activeShardResetAt = now
+    startShard = 1
+  } else if (activeShardResetAt === 0) {
+    activeShardResetAt = now
+  }
+
+  let shard = startShard
+  let fullByPlayers = 0
+  let skippedByIp = false
+  let wrapped = false
+  const visited = new Set<number>()
+
+  for (let probe = 0; probe < MAX_SHARD_PROBES; probe++) {
+    if (visited.has(shard)) break
+    visited.add(shard)
+
+    const candidate: ParsedRoom = {
+      id: `hub-${shard}`,
+      label: `Pública ${shard}`,
+      isPublic: true,
+      shard,
+      auto: true,
+    }
+    const response = await forwardToRoom(request, env, candidate, ip)
+    if (response.status !== 409) {
+      if (response.status === 101 && !skippedByIp) {
+        activePublicShard = shard
+      }
+      return response
+    }
+
+    const reason = response.headers.get('x-full-reason')
+    if (reason === 'ip') {
+      skippedByIp = true
+      shard = shard < MAX_PUBLIC_SHARDS ? shard + 1 : 1
+    } else {
+      fullByPlayers++
+      const step = fullByPlayers <= 4 ? 1 : Math.min(8, 1 << (fullByPlayers - 4))
+      let next = shard + step
+      if (next > MAX_PUBLIC_SHARDS) {
+        if (!wrapped && startShard > 1) {
+          wrapped = true
+          next = 1
+        } else {
+          break
+        }
+      }
+      shard = next
+      if (!skippedByIp) activePublicShard = shard
+    }
+  }
+
+  return rejectAllFull()
 }
 
 function isOriginAllowed(request: Request, env: Env): boolean {
@@ -199,14 +298,10 @@ export default {
     }
 
     const room = parseRoom(url.searchParams.get('room'))
-    const stub = env.FACTORY_ROOM.get(env.FACTORY_ROOM.idFromName(room.id))
-    const nextUrl = new URL(request.url)
-    nextUrl.searchParams.set('roomId', room.id)
-    nextUrl.searchParams.set('roomLabel', room.label)
-    nextUrl.searchParams.set('isPublic', room.isPublic ? '1' : '0')
-    nextUrl.searchParams.set('shard', String(room.shard))
-    nextUrl.searchParams.set('ip', ip)
-    return stub.fetch(new Request(nextUrl.toString(), request))
+    if (room.auto) {
+      return assignPublicRoom(request, env, ip)
+    }
+    return forwardToRoom(request, env, room, ip)
   },
 }
 
@@ -274,8 +369,23 @@ export class FactoryRoom {
   }
 
   private broadcast(payload: string | ArrayBuffer, exclude?: WebSocket) {
-    for (const ws of this.ctx.getWebSockets()) {
+    this.ensureHydrated()
+    for (const ws of this.peersCache.keys()) {
       if (ws !== exclude) this.send(ws, payload)
+    }
+  }
+
+  private reapIdlePeers(now: number) {
+    this.ensureHydrated()
+    const stale: HibernatingWebSocket[] = []
+    for (const [ws, data] of this.peersCache) {
+      const lastSeen = data.lastSeenAt ?? data.lastPoseAt
+      if (lastSeen > 0 && now - lastSeen >= IDLE_REAP_MS) {
+        stale.push(ws)
+      }
+    }
+    for (const ws of stale) {
+      this.kick(ws, 4000, 'Idle timeout')
     }
   }
 
@@ -285,15 +395,28 @@ export class FactoryRoom {
     const roomLabel = url.searchParams.get('roomLabel') || 'Pública 1'
     const isPublic = url.searchParams.get('isPublic') === '1'
     const shard = Number(url.searchParams.get('shard') || '1')
+    const auto = url.searchParams.get('auto') === '1'
     const ip = url.searchParams.get('ip') || 'unknown'
 
-    const existing = this.getPeers()
-    const pair = new WebSocketPair()
-    const client = pair[0]
-    const server = pair[1]
-
-    const sameIp = isPublic ? existing.filter(({ data }) => data.ip === ip).length : 0
+    const now = Date.now()
+    let existing = this.getPeers()
+    let sameIp = isPublic ? existing.filter(({ data }) => data.ip === ip).length : 0
     if (existing.length >= MAX_PLAYERS || sameIp >= MAX_PEERS_PER_IP) {
+      this.reapIdlePeers(now)
+      existing = this.getPeers()
+      sameIp = isPublic ? existing.filter(({ data }) => data.ip === ip).length : 0
+    }
+
+    if (existing.length >= MAX_PLAYERS || sameIp >= MAX_PEERS_PER_IP) {
+      if (auto) {
+        return new Response(null, {
+          status: 409,
+          headers: { 'x-full-reason': existing.length >= MAX_PLAYERS ? 'players' : 'ip' },
+        })
+      }
+      const pair = new WebSocketPair()
+      const client = pair[0]
+      const server = pair[1]
       // Con la API de hibernación, como los demás: el runtime gestiona el cierre
       this.ctx.acceptWebSocket(server)
       const next = isPublic && shard < MAX_PUBLIC_SHARDS ? `hub-${shard + 1}` : null
@@ -301,6 +424,10 @@ export class FactoryRoom {
       server.close(4001, 'Room full')
       return new Response(null, { status: 101, webSocket: client } as ResponseInit & { webSocket: WebSocket })
     }
+
+    const pair = new WebSocketPair()
+    const client = pair[0]
+    const server = pair[1]
 
     const id = this.nextPeerId(existing)
     const usedNames = new Set(existing.map((p) => p.data.name))
@@ -317,6 +444,7 @@ export class FactoryRoom {
       speed: 0,
       flags: 1,
       lastPoseAt: 0,
+      lastSeenAt: now,
       lastEmoteAt: 0,
       batch: url.searchParams.get('v') === '2',
     }
@@ -324,7 +452,7 @@ export class FactoryRoom {
     this.ctx.acceptWebSocket(server)
     server.serializeAttachment(peer)
     this.peersCache.set(server, peer)
-    this.lastPersisted.set(server, Date.now())
+    this.lastPersisted.set(server, now)
 
     // Bienvenida al recién llegado con la lista de jugadores actuales
     server.send(
@@ -380,8 +508,9 @@ export class FactoryRoom {
 
     const now = Date.now()
     if (this.isFlooding(ws, now)) return this.kick(ws, 1008, 'Too many messages')
+    peer.lastSeenAt = now
 
-    // Trama binaria de posición (20 bytes cliente -> 22 bytes servidor)
+    // Trama binaria de posición (20 bytes cliente -> 22 bytes servidor o lote v2)
     if (message instanceof ArrayBuffer) {
       if (message.byteLength !== 20) return this.kick(ws, 1003, 'Invalid frame')
       if (now - peer.lastPoseAt < POSE_COOLDOWN_MS) return
@@ -401,23 +530,49 @@ export class FactoryRoom {
       if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return
       if (x < -16 || x > 144 || y < -20 || y > 80 || z < -16 || z > 144) return
 
+      const yaw = (yawQ / 32767) * Math.PI
+      const pitch = (pitchQ / 32767) * (Math.PI / 2)
+      const wasInStage = (peer.flags & FLAG_STAGE) !== 0
+      const isInStage = (flags & FLAG_STAGE) !== 0
+      const changed =
+        peer.x !== x ||
+        peer.y !== y ||
+        peer.z !== z ||
+        peer.yaw !== yaw ||
+        peer.pitch !== pitch ||
+        peer.speed !== speed ||
+        peer.flags !== flags
+
+      peer.lastPoseAt = now
+      // Keepalive sin movimiento: renueva lastSeenAt pero no reenvía tramas inútiles a toda la sala
+      if (!changed) return
+
       peer.x = x
       peer.y = y
       peer.z = z
-      peer.yaw = (yawQ / 32767) * Math.PI
-      peer.pitch = (pitchQ / 32767) * (Math.PI / 2)
+      peer.yaw = yaw
+      peer.pitch = pitch
       peer.speed = speed
       peer.flags = flags
-      peer.lastPoseAt = now
       // Solo persistir attachment periódicamente para sobrevivir a hibernación sin serializar 280 veces/s
       if (now - (this.lastPersisted.get(ws) ?? 0) >= 2500) {
         this.lastPersisted.set(ws, now)
         ws.serializeAttachment(peer)
       }
 
+      // Al salir de una fase vuelve a ver el hub: mandar instantánea con la posición actual del resto
+      if (wasInStage && !isInStage) {
+        this.sendRoomSnapshot(ws, peer)
+      }
+
+      // Dentro de una fase nadie en el hub ve su avatar: solo avisar de la entrada/salida
+      if (wasInStage && isInStage) return
+
       this.sendLegacyPose(ws, peer, yawQ, pitchQ)
-      this.dirtyPoses.add(peer)
-      this.flushTimer ??= setTimeout(() => this.flushPoses(), POSE_BATCH_MS)
+      if (this.peersCache.size > 1) {
+        this.dirtyPoses.add(peer)
+        this.flushTimer ??= setTimeout(() => this.flushPoses(), POSE_BATCH_MS)
+      }
       return
     }
 
@@ -454,7 +609,7 @@ export class FactoryRoom {
     const out = this.poseOutView
     let ready = false
     for (const [ws, data] of this.peersCache) {
-      if (ws === from || data.batch) continue
+      if (ws === from || data.batch || (data.flags & FLAG_STAGE) !== 0) continue
       if (!ready) {
         ready = true
         out.setUint8(0, 1)
@@ -472,18 +627,13 @@ export class FactoryRoom {
     }
   }
 
-  // Trama 2: [2, n] y n entradas de 20 bytes (id, flags, speed, x, y, z, yaw, pitch)
-  private flushPoses() {
-    this.flushTimer = null
-    const count = this.dirtyPoses.size
-    if (!count) return
-
+  private encodeBatch(list: Iterable<PeerAttachment>, count: number): ArrayBuffer {
     const frame = new ArrayBuffer(2 + count * POSE_ENTRY_BYTES)
     const view = new DataView(frame)
     view.setUint8(0, 2)
     view.setUint8(1, count)
     let offset = 2
-    for (const peer of this.dirtyPoses) {
+    for (const peer of list) {
       view.setUint16(offset, peer.id, true)
       view.setUint8(offset + 2, peer.flags)
       view.setUint8(offset + 3, peer.speed)
@@ -494,10 +644,48 @@ export class FactoryRoom {
       view.setInt16(offset + 18, Math.round((peer.pitch / (Math.PI / 2)) * 32767), true)
       offset += POSE_ENTRY_BYTES
     }
+    return frame
+  }
+
+  private sendRoomSnapshot(targetWs: HibernatingWebSocket, self: PeerAttachment) {
+    const visible: PeerAttachment[] = []
+    for (const [ws, data] of this.peersCache) {
+      if (ws !== targetWs && (data.flags & FLAG_STAGE) === 0) visible.push(data)
+    }
+    if (!visible.length) return
+    if (self.batch) {
+      this.send(targetWs, this.encodeBatch(visible, visible.length))
+      return
+    }
+    const out = this.poseOutView
+    for (const peer of visible) {
+      out.setUint8(0, 1)
+      out.setUint8(1, peer.flags)
+      out.setUint16(2, peer.id, true)
+      out.setFloat32(4, peer.x, true)
+      out.setFloat32(8, peer.y, true)
+      out.setFloat32(12, peer.z, true)
+      out.setInt16(16, Math.round((peer.yaw / Math.PI) * 32767), true)
+      out.setInt16(18, Math.round((peer.pitch / (Math.PI / 2)) * 32767), true)
+      out.setUint8(20, peer.speed)
+      out.setUint8(21, 0)
+      this.send(targetWs, this.poseOut)
+    }
+  }
+
+  // Trama 2: [2, n] y n entradas de 20 bytes (id, flags, speed, x, y, z, yaw, pitch)
+  private flushPoses() {
+    this.flushTimer = null
+    const count = this.dirtyPoses.size
+    if (!count) return
+
+    const solePeer = count === 1 ? this.dirtyPoses.values().next().value : null
+    const frame = this.encodeBatch(this.dirtyPoses, count)
     this.dirtyPoses.clear()
 
     for (const [ws, data] of this.peersCache) {
-      if (data.batch) this.send(ws, frame)
+      if (!data.batch || data === solePeer || (data.flags & FLAG_STAGE) !== 0) continue
+      this.send(ws, frame)
     }
   }
 
@@ -505,6 +693,7 @@ export class FactoryRoom {
     try {
       ws.send(payload)
     } catch {
+      this.removePeer(ws)
       try {
         ws.close(1011, 'Send failed')
       } catch {}
