@@ -201,10 +201,14 @@ if (user) return Astro.redirect('/dashboard')
     const url = new URL(location.href)
     const loginError = url.searchParams.get('error')
     if (loginError) {
+      const loginErrorMessages: Record<string, string> = {
+        email_disabled: 'Por ahora solo se puede entrar con Google.',
+        // Cada enlace nuevo anula el anterior, y algunos correos abren los enlaces para revisarlos
+        link_expired:
+          'Este enlace ya no vale. Usa el último correo que te hemos enviado o pide un enlace nuevo.',
+      }
       showMessage(
-        loginError === 'email_disabled'
-          ? 'Por ahora solo se puede entrar con Google.'
-          : 'No se ha podido iniciar sesión. Inténtalo de nuevo.',
+        loginErrorMessages[loginError] ?? 'No se ha podido iniciar sesión. Inténtalo de nuevo.',
         true
       )
       url.searchParams.delete('error')
