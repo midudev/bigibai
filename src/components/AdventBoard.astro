@@ -124,12 +124,17 @@ const doors = layout
   .calendar-stage {
     --box-depth: 52px;
     --half-depth: calc(var(--box-depth) / 2);
-    --art: url('/2026/fabrica.webp');
+    --art: url('/2026/fabrica-small.webp');
     position: relative;
     width: min(100%, 620px);
     aspect-ratio: 1100 / 1444;
     margin-inline: auto;
     perspective: 2600px;
+  }
+  @media (min-width: 761px) and (min-resolution: 1.5dppx) {
+    .calendar-stage {
+      --art: url('/2026/fabrica.webp');
+    }
   }
   .calendar-model {
     position: absolute;

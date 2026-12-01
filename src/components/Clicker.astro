@@ -153,25 +153,36 @@ import Button from '@/components/Button.astro'
     }
 
     let bgMusic: HTMLAudioElement | null = null
+    let audioCtx: AudioContext | null = null
 
-    const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)()
+    function getAudioCtx(): AudioContext {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)()
+      }
+      if (audioCtx.state === 'suspended') void audioCtx.resume()
+      return audioCtx
+    }
 
     function initBgMusic(): HTMLAudioElement {
       if (!bgMusic) {
-        bgMusic = new Audio('https://videos.bigibai.com/music/game-music.mp3')
-        bgMusic.loop = true
-        bgMusic.volume = 0.2
+        const audio = new Audio()
+        const supportsOpus = audio.canPlayType('audio/ogg; codecs=opus') !== ''
+        audio.preload = 'none'
+        audio.src = supportsOpus ? '/game-music.ogg' : '/game-music.mp3'
+        audio.loop = true
+        audio.volume = 0.2
+        bgMusic = audio
       }
       return bgMusic
     }
 
     function playSound(type: string) {
-      if (audioCtx.state === 'suspended') audioCtx.resume()
-      const osc = audioCtx.createOscillator()
-      const gain = audioCtx.createGain()
+      const ctx = getAudioCtx()
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
       osc.connect(gain)
-      gain.connect(audioCtx.destination)
-      const now = audioCtx.currentTime
+      gain.connect(ctx.destination)
+      const now = ctx.currentTime
 
       if (type === 'hit') {
         osc.type = 'square'
@@ -439,7 +450,10 @@ import Button from '@/components/Button.astro'
       if (trophyContainer && !trophyContainer.querySelector('.trophy-img')) {
         const trophyImg = document.createElement('img')
         trophyImg.className = 'trophy-img'
-        trophyImg.src = '/game-end-trophy.png'
+        trophyImg.src = '/game-end-trophy.webp'
+        trophyImg.width = 420
+        trophyImg.height = 254
+        trophyImg.decoding = 'async'
         trophyImg.alt = 'Trofeo'
         trophyContainer.appendChild(trophyImg)
       }
@@ -596,8 +610,13 @@ import Button from '@/components/Button.astro'
         state.gameStarted = false
         pendingTimers.forEach((timer) => window.clearTimeout(timer))
         pendingTimers.clear()
-        bgMusic?.pause()
-        if (audioCtx.state !== 'closed') void audioCtx.close()
+        if (bgMusic) {
+          bgMusic.pause()
+          bgMusic.removeAttribute('src')
+          bgMusic.load()
+          bgMusic = null
+        }
+        if (audioCtx && audioCtx.state !== 'closed') void audioCtx.close()
       },
       { once: true }
     )

@@ -69,16 +69,20 @@ const chocolateLayers = Array.from({ length: 9 }, (_, index) => index)
               <span class="lid-star">✦</span>
             </span>
             <span class="lid-cover">
-              <img
-                src="/2026/fabrica.webp"
-                srcset="/2026/fabrica-small.webp 600w, /2026/fabrica.webp 1100w"
-                sizes="(max-width: 760px) 80vw, 420px"
-                width="1100"
-                height="1444"
-                alt=""
-                fetchpriority="high"
-                draggable="false"
-              />
+              <picture>
+                <source
+                  media="(min-width: 761px) and (min-resolution: 1.5dppx)"
+                  srcset="/2026/fabrica.webp"
+                />
+                <img
+                  src="/2026/fabrica-small.webp"
+                  width="600"
+                  height="788"
+                  alt=""
+                  fetchpriority="high"
+                  draggable="false"
+                />
+              </picture>
               <span class="lid-sheen"></span>
             </span>
           </span>
@@ -509,7 +513,8 @@ const chocolateLayers = Array.from({ length: 9 }, (_, index) => index)
   .lid-edge--bottom {
     top: 100%;
   }
-  .lid-cover > img {
+  .lid-cover > picture,
+  .lid-cover img {
     display: block;
     width: 100%;
     height: 100%;
