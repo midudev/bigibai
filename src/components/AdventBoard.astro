@@ -363,7 +363,8 @@ const doors = layout
     --door-angle: -108deg;
   }
   .is-today {
-    --door-angle: -34deg;
+    z-index: 10;
+    --door-angle: -42deg;
   }
   /* Al entrar por una puerta: se abre de par en par con un destello dorado */
   .calendar-doors > li.is-entering {
@@ -371,7 +372,12 @@ const doors = layout
     --door-angle: -140deg;
   }
   .calendar-doors > li.is-entering .door-leaf {
+    animation: none;
     transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .calendar-doors > li.is-entering .advent-door::before {
+    animation: none;
+    opacity: 0;
   }
   .calendar-doors > li.is-entering .door-hole {
     background: radial-gradient(circle at 50% 45%, #fffdf4, #ffd778 48%, #f59c24);
@@ -386,45 +392,111 @@ const doors = layout
       scale 0.32s ease-out,
       opacity 0.28s ease-out;
   }
+  .is-today .door-hole {
+    background: radial-gradient(circle at 65% 50%, #fffef2, #ffde7a 42%, #e88e1a 88%);
+    box-shadow:
+      0 0 0 2.5px #fff6cc,
+      0 0 0 5px #f8b132b3,
+      0 0 22px 6px #f8b132e6,
+      0 0 44px 12px #f8b13280,
+      inset 0 6px 10px #6b3600b3,
+      inset 0 0 14px #fff8d6;
+  }
   .is-today .door-hole::after {
     content: '';
     position: absolute;
     inset: 0;
-    background: radial-gradient(circle at 60% 50%, #fff6dc, transparent 65%);
-    animation: today-glow 2.4s ease-in-out infinite;
+    background: radial-gradient(circle at 75% 50%, #ffffff, #ffe89e 40%, transparent 72%);
+    animation: today-glow 2s ease-in-out infinite;
+  }
+  .is-today .door-leaf {
+    animation: today-beckon 2.6s ease-in-out infinite;
+  }
+  .is-today .leaf-front {
+    overflow: hidden;
+    border: 2px solid #ffe48f;
+    border-left-color: #fff6d6;
+    box-shadow:
+      inset 0 0 12px #ffd86b80,
+      0 0 12px #f8b13280;
+  }
+  .is-today .leaf-front::after {
+    content: '';
+    position: absolute;
+    inset: -30% -70%;
+    background: linear-gradient(
+      110deg,
+      transparent 38%,
+      #fff8dc8c 50%,
+      transparent 62%
+    );
+    pointer-events: none;
+    animation: today-sheen 3.2s ease-in-out infinite;
+  }
+  .is-today .leaf-number {
+    background: linear-gradient(180deg, #fff6cf 0%, #ffc84a 45%, #f59c24 100%);
+    box-shadow:
+      0 0 0 2.5px #fff9e0,
+      0 2px 0 2px var(--brand-edge),
+      0 0 16px #ffd466;
+    scale: 1.12;
   }
   .is-today .advent-door {
-    filter: drop-shadow(0 0 12px #f8b132);
+    filter: drop-shadow(0 0 14px #f8b132e6);
   }
   .is-today .advent-door::before {
     content: '';
     position: absolute;
-    inset: -5px;
-    border: 2px solid var(--brand-accent);
-    border-radius: 6px;
-    animation: today-ring 1.8s ease-out infinite;
+    inset: -6px;
+    border: 3px solid #ffe596;
+    border-radius: 7px;
+    box-shadow: 0 0 14px #f8b132cc;
+    pointer-events: none;
+    animation: today-ring 2s ease-out infinite;
   }
   .door-today {
     position: absolute;
-    bottom: calc(100% + 7px);
+    bottom: calc(100% + 10px);
     left: 50%;
-    z-index: 1;
-    padding: 3px 8px 2px;
-    border-radius: 6px;
-    background: var(--brand-accent);
+    z-index: 2;
+    padding: 4px 10px 3px;
+    border: 2px solid var(--brand-ink);
+    border-radius: 7px;
+    background: linear-gradient(180deg, #ffe27a, var(--brand-accent));
     color: var(--brand-ink);
     font-family: var(--font-display);
-    font-size: 12px;
-    line-height: 1.2;
+    font-size: 13px;
+    letter-spacing: 0.06em;
+    line-height: 1.15;
+    text-transform: uppercase;
     white-space: nowrap;
-    box-shadow: 0 2px 0 var(--brand-edge);
+    box-shadow:
+      0 3px 0 var(--brand-ink),
+      0 6px 14px #000000cc;
     translate: -50% 0;
-    rotate: -4deg;
+    rotate: -3deg;
     pointer-events: none;
+    animation: today-badge 2s ease-in-out infinite;
+  }
+  .door-today::after {
+    content: '';
+    position: absolute;
+    top: calc(100% - 1px);
+    left: 50%;
+    width: 8px;
+    height: 8px;
+    border-right: 2px solid var(--brand-ink);
+    border-bottom: 2px solid var(--brand-ink);
+    background: var(--brand-accent);
+    translate: -50% -40%;
+    rotate: 45deg;
   }
   @media (hover: hover) {
     .is-today .advent-door:hover {
       --door-angle: -108deg;
+    }
+    .is-today .advent-door:hover .door-leaf {
+      animation: none;
     }
     .is-open .advent-door:hover .door-hole img {
       scale: 1.12;
@@ -452,17 +524,44 @@ const doors = layout
   }
   @keyframes today-ring {
     from {
-      opacity: 1;
-      scale: 0.96;
+      opacity: 0.95;
+      scale: 0.98;
     }
     to {
       opacity: 0;
-      scale: 1.12;
+      scale: 1.18;
     }
   }
   @keyframes today-glow {
     50% {
-      opacity: 0.35;
+      opacity: 0.45;
+    }
+  }
+  @keyframes today-beckon {
+    0%,
+    100% {
+      transform: rotateY(-38deg);
+    }
+    50% {
+      transform: rotateY(-56deg);
+    }
+  }
+  @keyframes today-sheen {
+    0%,
+    60% {
+      transform: translateX(-110%);
+    }
+    100% {
+      transform: translateX(110%);
+    }
+  }
+  @keyframes today-badge {
+    0%,
+    100% {
+      translate: -50% 0;
+    }
+    50% {
+      translate: -50% -4px;
     }
   }
   @media (prefers-reduced-motion: reduce) {
@@ -470,7 +569,10 @@ const doors = layout
       transition: none;
     }
     .is-today .door-hole::after,
-    .is-today .advent-door::before {
+    .is-today .door-leaf,
+    .is-today .leaf-front::after,
+    .is-today .advent-door::before,
+    .door-today {
       animation: none;
     }
   }
@@ -496,10 +598,22 @@ const doors = layout
     .leaf-front {
       border-width: 1px;
     }
+    .is-today .leaf-front {
+      border-width: 1.5px;
+    }
     .door-today {
-      bottom: calc(100% + 4px);
-      padding: 2px 6px 1px;
+      bottom: calc(100% + 7px);
+      padding: 3px 7px 2px;
+      border-width: 1.5px;
       font-size: 10px;
+      box-shadow:
+        0 2px 0 var(--brand-ink),
+        0 4px 10px #000000cc;
+    }
+    .door-today::after {
+      width: 6px;
+      height: 6px;
+      border-width: 1.5px;
     }
   }
 </style>
