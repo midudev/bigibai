@@ -1,8 +1,8 @@
 ---
 import Layout from '@/layouts/Layout.astro'
 import Hero from '@/sections/Hero.astro'
-import { supabaseAdmin } from '@/supabase-admin'
 import { getUserCouponCount } from '@/services/coupons'
+import { getUserAchievements } from '@/utils/achievements'
 import Arcade from '@/sections/home/Arcade.astro'
 
 // Verificar si el usuario está logueado
@@ -13,17 +13,10 @@ let totalCoupons = 0
 let userAchievements = {}
 
 if (user) {
-  const [userCouponsCount, achievementsResult] = await Promise.all([
+  ;[totalCoupons, userAchievements] = await Promise.all([
     getUserCouponCount(Astro.locals),
-    supabaseAdmin
-      .from('user_achievements')
-      .select('achievements')
-      .eq('user_id', user.id)
-      .maybeSingle(),
+    getUserAchievements(Astro.locals),
   ])
-
-  totalCoupons = userCouponsCount
-  userAchievements = achievementsResult.data?.achievements ?? {}
 }
 ---
 

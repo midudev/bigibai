@@ -38,10 +38,9 @@ export const GET: APIRoute = async ({ request, locals }) => {
       .from('user_achievements')
       .select('achievements')
       .eq('user_id', userId)
-      .single()
+      .maybeSingle()
 
-    if (error && error.code !== 'PGRST116') {
-      // PGRST116 es "no rows returned"
+    if (error) {
       console.error('Error al obtener logros:', error)
       return new Response(JSON.stringify({ error: 'Error al obtener logros' }), {
         status: 500,
@@ -126,9 +125,9 @@ export const POST: APIRoute = async ({ request, locals }) => {
       .from('user_achievements')
       .select('achievements')
       .eq('user_id', userId)
-      .single()
+      .maybeSingle()
 
-    if (fetchError && fetchError.code !== 'PGRST116') {
+    if (fetchError) {
       console.error('Error al obtener logros:', fetchError)
       return new Response(JSON.stringify({ error: 'Error al obtener logros' }), {
         status: 500,

@@ -264,9 +264,21 @@ export const server = {
           .from('coupons')
           .select('id, is_used, is_reactivable, hash, used_by')
           .eq('hash', couponHash)
-          .single()
+          .maybeSingle()
 
-        if (checkError || !existingCoupon) {
+        if (checkError) {
+          console.error('[COUPON_CHECK_ERROR]', {
+            ip,
+            userId: user.id,
+            error: checkError,
+          })
+          throw new ActionError({
+            code: 'INTERNAL_SERVER_ERROR',
+            message: 'Error al verificar el cupón',
+          })
+        }
+
+        if (!existingCoupon) {
           throw new ActionError({
             code: 'BAD_REQUEST',
             message: 'Este cupón no es válido',
@@ -295,11 +307,23 @@ export const server = {
 
           // Verificar que no exista ya un duplicado
           const duplicateHash = `${existingCoupon.hash}_1`
-          const { data: existingDuplicate } = await supabaseAdmin
+          const { data: existingDuplicate, error: duplicateCheckError } = await supabaseAdmin
             .from('coupons')
             .select('id')
             .eq('hash', duplicateHash)
-            .single()
+            .maybeSingle()
+
+          if (duplicateCheckError) {
+            console.error('[COUPON_DUPLICATE_CHECK_ERROR]', {
+              ip,
+              couponId: existingCoupon.id,
+              error: duplicateCheckError,
+            })
+            throw new ActionError({
+              code: 'INTERNAL_SERVER_ERROR',
+              message: 'Error al procesar el cupón',
+            })
+          }
 
           if (existingDuplicate) {
             throw new ActionError({
@@ -421,6 +445,11 @@ export const server = {
         }
 
         const totalCoupons = await countUserCoupons(user.id)
+        if (totalCoupons !== undefined) {
+          ctx.locals.userCache?.setCouponCount(totalCoupons)
+        } else {
+          ctx.locals.userCache?.clear()
+        }
 
         // Grant achievement based on total coupons redeemed
         const achievementId = totalCoupons === 1 ? 'calendar-redeemed'
@@ -432,6 +461,9 @@ export const server = {
 
         if (achievementId) {
           achievementResult = await grantAchievement(user.id, achievementId)
+          if (achievementResult?.success) {
+            ctx.locals.userCache?.addAchievement(achievementId)
+          }
         }
 
         return {
@@ -481,6 +513,8 @@ export const server = {
           message: 'Error al guardar el logro',
         })
       }
+
+      ctx.locals.userCache?.addAchievement(achievementId)
 
       return { 
         success: true, 

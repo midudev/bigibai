@@ -1,0 +1,109 @@
+---
+import PageLayout from '@/layouts/PageLayout.astro'
+import SectionHeading from '@/components/ui/SectionHeading.astro'
+import Surface from '@/components/ui/Surface.astro'
+import Button from '@/components/Button.astro'
+import { CAMPAIGN } from '@/data/campaign'
+import { AUTH_CODE_PATTERN, isSafeRedirect } from '@/utils/auth'
+
+if (!CAMPAIGN.signInEnabled) {
+  return Astro.redirect('/registro')
+}
+
+if (!CAMPAIGN.emailSignInEnabled) {
+  return Astro.redirect('/registro?error=email_disabled')
+}
+
+const next = Astro.url.searchParams.get('next') || '/dashboard'
+const safePath = isSafeRedirect(next) ? next : '/dashboard'
+
+if (Astro.locals.user) {
+  return Astro.redirect(safePath)
+}
+
+const code = Astro.url.searchParams.get('code') || ''
+if (!AUTH_CODE_PATTERN.test(code)) {
+  return Astro.redirect('/registro?error=auth_failed')
+}
+
+Astro.response.headers.set('Referrer-Policy', 'no-referrer')
+---
+
+<PageLayout
+  title={`Confirmar acceso | ${CAMPAIGN.name}`}
+  description="Confirma tu inicio de sesión para entrar en tu cuenta de Big Ibai."
+  participationCount={0}
+  noindex
+>
+  <div class="confirm-layout">
+    <Surface padded class="confirm-panel">
+      <SectionHeading
+        as="h1"
+        size="section"
+        eyebrow="Acceso por correo"
+        title="Confirma tu entrada"
+        description="Pulsa el botón para completar el inicio de sesión en tu cuenta."
+      />
+      <form
+        id="confirm-login-form"
+        action="/api/auth/callback"
+        method="post"
+        data-astro-reload
+        class="confirm-actions"
+      >
+        <input type="hidden" name="code" value={code} />
+        <input type="hidden" name="type" value="otp" />
+        <input type="hidden" name="next" value={safePath} />
+        <Button id="confirm-login-btn" type="submit" size="lg" class="w-full">
+          <span id="confirm-login-text">Entrar en mi cuenta</span>
+        </Button>
+      </form>
+      <p class="confirm-back">
+        ¿Tienes problemas? <a href="/registro">Volver al inicio de sesión</a>
+      </p>
+    </Surface>
+  </div>
+</PageLayout>
+
+<style>
+  .confirm-layout {
+    display: flex;
+    justify-content: center;
+    padding-block: 40px;
+  }
+  .confirm-panel {
+    width: 100%;
+    max-width: 460px;
+  }
+  .confirm-actions {
+    margin-top: 28px;
+  }
+  .confirm-back {
+    margin-top: 22px;
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 11px;
+    line-height: 1.8;
+  }
+  .confirm-back a {
+    color: var(--brand-accent);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+</style>
+
+<script>
+  document.addEventListener('astro:page-load', () => {
+    const form = document.querySelector<HTMLFormElement>('#confirm-login-form')
+    if (!form || form.dataset.ready) return
+    form.dataset.ready = 'true'
+
+    const button = form.querySelector<HTMLButtonElement>('#confirm-login-btn')
+    const text = form.querySelector<HTMLElement>('#confirm-login-text')
+
+    form.addEventListener('submit', () => {
+      if (button) button.disabled = true
+      if (text) text.textContent = 'Entrando…'
+    })
+  })
+</script>

@@ -1,8 +1,8 @@
 ---
 import PageLayout from '@/layouts/PageLayout.astro'
 import AccountOverview from '@/components/account/AccountOverview.astro'
-import { supabaseAdmin } from '@/supabase-admin'
 import { getUserCouponCount } from '@/services/coupons'
+import { getUserAchievements } from '@/utils/achievements'
 import { CAMPAIGN } from '@/data/campaign'
 
 const user = Astro.locals.user
@@ -12,16 +12,10 @@ if (!user) {
 }
 
 // Obtener el número de cupones validados por el usuario y sus logros en paralelo
-const [totalCoupons, achievementsResult] = await Promise.all([
+const [totalCoupons, userAchievements] = await Promise.all([
   getUserCouponCount(Astro.locals),
-  supabaseAdmin
-    .from('user_achievements')
-    .select('achievements')
-    .eq('user_id', user.id)
-    .maybeSingle(),
+  getUserAchievements(Astro.locals),
 ])
-
-const userAchievements = achievementsResult.data?.achievements ?? {}
 ---
 
 <PageLayout title={`Mis participaciones | ${CAMPAIGN.name}`} participationCount={totalCoupons} noindex>

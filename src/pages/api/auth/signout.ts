@@ -1,4 +1,5 @@
 import { createClient } from '@/supabase'
+import { clearUserCache } from '@/services/user-cache'
 import type { APIRoute } from 'astro'
 
 export const POST: APIRoute = async ({ request, cookies, redirect }) => {
@@ -8,6 +9,8 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
   if (error) {
     return new Response(error.message, { status: 500 })
   }
+
+  clearUserCache(cookies)
 
   return redirect('/')
 }

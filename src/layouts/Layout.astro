@@ -8,6 +8,7 @@ import { ClientRouter } from 'astro:transitions'
 import AchievementNotification from '@/components/AchievementNotification.astro'
 import Tooltip from '@/components/ui/Tooltip.astro'
 import WinnersModal from '@/components/WinnersModal.astro'
+import { getUserCouponCount } from '@/services/coupons'
 import { getCampaignPhase } from '@/utils/campaign'
 
 const defaultTitle = `${CAMPAIGN.name} y la fábrica de regalos`
@@ -25,6 +26,10 @@ export interface Props {
 }
 
 let { title, description, participationCount, noindex = false } = Astro.props
+
+if (Astro.locals.user && participationCount === undefined) {
+  participationCount = await getUserCouponCount(Astro.locals)
+}
 
 title ??= defaultTitle
 description ??= defaultDescription

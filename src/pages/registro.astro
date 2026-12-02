@@ -198,6 +198,7 @@ if (user) return Astro.redirect('/dashboard')
     function showMessage(value: string, isError = false) {
       showNotice(message!, value, isError ? 'error' : 'success')
     }
+    const LAST_EMAIL_KEY = 'bigibai:last-login-email'
     const url = new URL(location.href)
     const loginError = url.searchParams.get('error')
     if (loginError) {
@@ -205,7 +206,7 @@ if (user) return Astro.redirect('/dashboard')
         email_disabled: 'Por ahora solo se puede entrar con Google.',
         // Cada enlace nuevo anula el anterior, y algunos correos abren los enlaces para revisarlos
         link_expired:
-          'Este enlace ya no vale. Usa el último correo que te hemos enviado o pide un enlace nuevo.',
+          'Este enlace ya ha caducado o se ha usado. Comprueba si tienes un correo más reciente o solicita un enlace nuevo.',
       }
       showMessage(
         loginErrorMessages[loginError] ?? 'No se ha podido iniciar sesión. Inténtalo de nuevo.',
@@ -220,11 +221,31 @@ if (user) return Astro.redirect('/dashboard')
     // Supabase Auth valida el token (Bot and Abuse Protection): así tampoco se pueden pedir
     // enlaces directamente a su API saltándose la web
     const captcha = createCaptcha(form.querySelector<HTMLElement>('#turnstile-widget')!)
+    const emailInput = form.querySelector<HTMLInputElement>('#email')
     const button = form.querySelector<HTMLButtonElement>('#magic-link-btn')!
     const text = form.querySelector<HTMLElement>('#magic-link-text')!
     const spinner = form.querySelector<HTMLElement>('#magic-link-spinner')!
     const DEFAULT_COOLDOWN_SECONDS = 60
-    const DEFAULT_BUTTON_LABEL = 'Enviar enlace de acceso'
+    const DEFAULT_BUTTON_LABEL =
+      loginError === 'link_expired' || loginError === 'auth_failed'
+        ? 'Reenviar enlace de acceso'
+        : 'Enviar enlace de acceso'
+    text.textContent = DEFAULT_BUTTON_LABEL
+
+    try {
+      const savedEmail = sessionStorage.getItem(LAST_EMAIL_KEY)
+      if (savedEmail && emailInput && !emailInput.value) {
+        emailInput.value = savedEmail
+      }
+    } catch {}
+
+    if (loginError === 'link_expired' || loginError === 'auth_failed') {
+      if (emailInput?.value) {
+        button.focus()
+      } else {
+        emailInput?.focus()
+      }
+    }
     let cooldownTimer: number | null = null
     let cooldownUntil = 0
 
@@ -285,7 +306,12 @@ if (user) return Astro.redirect('/dashboard')
       message.classList.add('hidden')
       let nextCooldown: { seconds: number; clearNoticeOnEnd: boolean } | null = null
       try {
-        const email = String(new FormData(form).get('email') || '')
+        const email = String(new FormData(form).get('email') || '').trim()
+        if (email) {
+          try {
+            sessionStorage.setItem(LAST_EMAIL_KEY, email)
+          } catch {}
+        }
         const captchaToken = await captcha.getToken()
         if (!captchaToken) {
           showMessage(
@@ -312,7 +338,6 @@ if (user) return Astro.redirect('/dashboard')
           }
         } else if (data) {
           showMessage(data.message)
-          form.reset()
           nextCooldown = {
             seconds: data.retryAfter ?? DEFAULT_COOLDOWN_SECONDS,
             clearNoticeOnEnd: false,

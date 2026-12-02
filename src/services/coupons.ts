@@ -14,13 +14,22 @@ export async function countUserCoupons(userId: string): Promise<number | undefin
   return count ?? undefined
 }
 
-// Una sola consulta por petición aunque la pidan la página y la cabecera
+// Una sola consulta por petición (y cacheada en cookie firmada entre peticiones)
 export function getUserCouponCount(locals: App.Locals): Promise<number> {
   if (!locals.user) return Promise.resolve(0)
 
+  const cached = locals.userCache?.getCouponCount()
+  if (cached !== undefined) return Promise.resolve(cached)
+
   let count = requestCounts.get(locals)
   if (!count) {
-    count = countUserCoupons(locals.user.id).then((total) => total ?? 0)
+    count = countUserCoupons(locals.user.id).then((total) => {
+      if (total !== undefined) {
+        locals.userCache?.setCouponCount(total)
+        return total
+      }
+      return 0
+    })
     requestCounts.set(locals, count)
   }
   return count

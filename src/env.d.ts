@@ -1,6 +1,7 @@
 /// <reference types="astro/client" />
 
 import type { User } from '@supabase/supabase-js'
+import type { RequestUserCache } from '@/services/user-cache'
 
 interface ImportMetaEnv {
   readonly SUPABASE_URL: string
@@ -17,6 +18,8 @@ declare global {
     interface Locals {
       // Sacado de los claims del JWT (getClaims), no es el usuario completo de Supabase Auth
       user: null | Pick<User, 'id' | 'email' | 'user_metadata'>
+      // Caché firmada en cookie (cupones y logros del usuario) para ahorrar lecturas a Supabase
+      userCache?: RequestUserCache
       // Fecha real de la petición
       now: Date
       // Desbloquea todas las puertas del calendario y la fábrica (?abrir)

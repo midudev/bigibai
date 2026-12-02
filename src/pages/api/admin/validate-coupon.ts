@@ -40,7 +40,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       .from('coupons')
       .select('id, hash, is_used, used_at, used_by, used_ip, is_reactivable')
       .eq('hash', couponHash)
-      .single()
+      .maybeSingle()
 
     // Si el cupón no existe, devolver error
     if (couponError || !coupon) {
@@ -71,7 +71,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       .from('coupons')
       .select('id, hash, is_used, used_at, used_by, used_ip')
       .eq('hash', duplicateHash)
-      .single()
+      .maybeSingle()
 
     // Si el cupón ha sido usado, obtener información del usuario
     const { data: user } = await supabaseAdmin.auth.admin.getUserById(

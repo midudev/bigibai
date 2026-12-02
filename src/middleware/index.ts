@@ -2,6 +2,7 @@ import { defineMiddleware, sequence } from 'astro:middleware'
 import type { APIContext } from 'astro'
 import type { JwtPayload } from '@supabase/supabase-js'
 import { createClient } from '@/supabase'
+import { createRequestUserCache } from '@/services/user-cache'
 import { isAdmin } from '@/utils/admin'
 import { CAMPAIGN } from '@/data/campaign'
 
@@ -195,6 +196,9 @@ const auth = defineMiddleware(async (context, next) => {
   }
 
   context.locals.user = user
+  if (user) {
+    context.locals.userCache = createRequestUserCache(context.cookies, user.id)
+  }
 
   return next()
 })

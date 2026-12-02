@@ -35,7 +35,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       .from('coupons')
       .select('id, hash, original_hash')
       .eq('id', duplicateCouponId)
-      .single()
+      .maybeSingle()
 
     if (fetchError || !duplicateCoupon) {
       console.error('Error al buscar cupón duplicado:', fetchError)
@@ -61,7 +61,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       .from('coupons')
       .select('id, hash')
       .eq('hash', duplicateCoupon.original_hash)
-      .single()
+      .maybeSingle()
 
     if (originalFetchError || !originalCoupon) {
       console.error('Error al buscar cupón original:', originalFetchError)

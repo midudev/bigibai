@@ -35,7 +35,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       .from('coupons')
       .select('id, is_used, used_by, used_at')
       .eq('id', couponId)
-      .single()
+      .maybeSingle()
 
     if (fetchError || !coupon) {
       console.error('Error al buscar cupón:', fetchError)
@@ -65,7 +65,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       .update({ is_reactivable: true })
       .eq('id', couponId)
       .select('id, is_reactivable')
-      .single()
+      .maybeSingle()
 
     if (error) {
       console.error('Error al marcar cupón como reactivable:', error)

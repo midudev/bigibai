@@ -35,7 +35,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       .from('coupons')
       .select('id, is_used, used_by, used_at')
       .eq('id', couponId)
-      .single()
+      .maybeSingle()
 
     if (fetchError || !coupon) {
       console.error('Error al buscar cupón:', fetchError)
@@ -59,7 +59,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       })
       .eq('id', couponId)
       .select('id')
-      .single()
+      .maybeSingle()
 
     if (error) {
       console.error('Error al resetear cupón:', error)

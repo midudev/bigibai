@@ -84,7 +84,7 @@ export const GET: APIRoute = async ({ request, locals }) => {
         .from('user_achievements')
         .select('achievements')
         .eq('user_id', userId)
-        .single()
+        .maybeSingle()
     ])
 
     if (userError || !userResponse.user) {
@@ -101,7 +101,7 @@ export const GET: APIRoute = async ({ request, locals }) => {
       console.error('Error al obtener cupones:', couponsError)
     }
 
-    if (achievementsError && achievementsError.code !== 'PGRST116') {
+    if (achievementsError) {
       console.error('Error al obtener logros:', achievementsError)
     }
 
