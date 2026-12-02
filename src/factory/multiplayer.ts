@@ -124,7 +124,7 @@ export interface HubClientOptions {
 const FLAG_GROUND = 1
 const FLAG_LIQUID = 2
 const FLAG_STAGE = 4
-const TICK_MS = 200 // 5 Hz (alineado con POSE_BATCH_MS en el servidor)
+const TICK_MS = 350 // ~2.85 Hz (alineado con POSE_BATCH_MS en el servidor)
 const KEEPALIVE_MS = 25000
 const HIDDEN_DISCONNECT_MS = 90000
 
@@ -218,28 +218,52 @@ export function createFactoryHubClient(opts: HubClientOptions) {
     } catch {}
   }
 
+  const sendPingIfDue = (now: number) => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return
+    if (now - lastSentAt < KEEPALIVE_MS) return
+    lastSentAt = now
+    try {
+      // "ping" es auto-respondido por Cloudflare con "pong" sin despertar el Durable Object hibernado
+      ws.send('ping')
+    } catch {}
+  }
+
   const sendPoseIfNeeded = (force = false) => {
     if (!ws || ws.readyState !== WebSocket.OPEN) return
     if (document.hidden && !force) return
-    const pose = opts.getPose()
-    if (!pose) return
     const now = performance.now()
-    // Dentro de una fase nadie en el hub ve el movimiento: solo avisar del cambio de estado o keepalive
+    // Si estamos solos en la sala nadie nos ve: solo ping auto-respondido para dejar hibernar el DO
+    if (!force && peers.size === 0) {
+      sendPingIfDue(now)
+      return
+    }
+    const pose = opts.getPose()
+    if (!pose) {
+      sendPingIfDue(now)
+      return
+    }
+    // Dentro de una fase nadie en el hub ve el movimiento: solo avisar del cambio de estado o ping auto-respondido
     if (!force && pose.inStage && lastPose?.inStage) {
-      if (now - lastSentAt < KEEPALIVE_MS) return
-    } else {
+      sendPingIfDue(now)
+      return
+    }
+    if (!force && lastPose) {
+      const stoppedMoving = pose.speed < 0.05 && lastPose.speed >= 0.05
       const moved =
-        !lastPose ||
-        Math.abs(pose.x - lastPose.x) > 0.02 ||
-        Math.abs(pose.y - lastPose.y) > 0.02 ||
-        Math.abs(pose.z - lastPose.z) > 0.02 ||
-        Math.abs(wrapAngle(pose.yaw - lastPose.yaw)) > 0.03 ||
-        Math.abs(pose.pitch - lastPose.pitch) > 0.04 ||
+        Math.abs(pose.x - lastPose.x) > 0.08 ||
+        Math.abs(pose.y - lastPose.y) > 0.08 ||
+        Math.abs(pose.z - lastPose.z) > 0.08 ||
+        Math.abs(wrapAngle(pose.yaw - lastPose.yaw)) > 0.12 ||
+        Math.abs(pose.pitch - lastPose.pitch) > 0.15 ||
         pose.onGround !== lastPose.onGround ||
         pose.inLiquid !== lastPose.inLiquid ||
         pose.inStage !== lastPose.inStage ||
-        Math.abs(pose.speed - lastPose.speed) > 0.2
-      if (!force && !moved && now - lastSentAt < KEEPALIVE_MS) return
+        stoppedMoving ||
+        Math.abs(pose.speed - lastPose.speed) > 0.4
+      if (!moved) {
+        sendPingIfDue(now)
+        return
+      }
     }
     lastSentAt = now
     if (!lastPose) lastPose = { ...pose }
@@ -336,7 +360,7 @@ export function createFactoryHubClient(opts: HubClientOptions) {
     socket.onopen = () => {
       if (ws !== socket) return
       lastPose = null
-      sendPoseIfNeeded(true)
+      lastSentAt = performance.now()
       tickTimer = window.setInterval(() => sendPoseIfNeeded(false), TICK_MS)
     }
 
@@ -359,6 +383,7 @@ export function createFactoryHubClient(opts: HubClientOptions) {
       }
 
       if (typeof event.data !== 'string') return
+      if (event.data === 'pong') return
       let msg: Record<string, any>
       try {
         msg = JSON.parse(event.data)
@@ -413,6 +438,7 @@ export function createFactoryHubClient(opts: HubClientOptions) {
           selfId: Number(msg.id) || 0,
           selfName: String(msg.name || ''),
         })
+        if (peers.size > 0) sendPoseIfNeeded(true)
         return
       }
 
@@ -422,6 +448,7 @@ export function createFactoryHubClient(opts: HubClientOptions) {
       }
 
       if (msg.t === 'join' && msg.peer) {
+        const wasAlone = peers.size === 0
         const p = msg.peer
         peers.set(p.id, {
           id: p.id,
@@ -441,6 +468,7 @@ export function createFactoryHubClient(opts: HubClientOptions) {
         })
         opts.onPeersChange(peers)
         emitState({})
+        if (wasAlone) sendPoseIfNeeded(true)
         return
       }
 
@@ -510,6 +538,22 @@ export function createFactoryHubClient(opts: HubClientOptions) {
   }
   document.addEventListener('visibilitychange', onVisibilityChange)
 
+  const onPageHide = () => {
+    if (!enabled) return
+    pausedForHidden = true
+    clearHiddenTimer()
+    clearTimers()
+    closeSocket()
+  }
+  const onPageShow = (event: PageTransitionEvent) => {
+    if (!event.persisted || !enabled || !pausedForHidden || document.hidden) return
+    pausedForHidden = false
+    retryMs = 1200
+    openSocket(requestedRoom)
+  }
+  window.addEventListener('pagehide', onPageHide)
+  window.addEventListener('pageshow', onPageShow)
+
   return {
     connect(config: { room?: string; color: number }) {
       enabled = true
@@ -555,6 +599,8 @@ export function createFactoryHubClient(opts: HubClientOptions) {
       closeSocket()
       peers.clear()
       document.removeEventListener('visibilitychange', onVisibilityChange)
+      window.removeEventListener('pagehide', onPageHide)
+      window.removeEventListener('pageshow', onPageShow)
     },
   }
 }

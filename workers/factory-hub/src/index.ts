@@ -5,25 +5,26 @@ const MAX_PLAYERS = 28
 const MAX_PUBLIC_SHARDS = 64
 const MAX_COLOR = 7
 const EMOTE_COOLDOWN_MS = 1100
-const POSE_COOLDOWN_MS = 50
+const POSE_COOLDOWN_MS = 150
 const PROFILE_COOLDOWN_MS = 1000
-const POSE_BATCH_MS = 200
+const POSE_BATCH_MS = 350
 const POSE_ENTRY_BYTES = 20
 const FLAG_STAGE = 4
-// Si la sala está llena, un cliente sin mensajes durante 2 min (pestaña oculta o socket muerto) libera hueco
+// Si la sala está llena, un cliente sin mensajes ni pings durante 2 min (pestaña oculta o socket muerto) libera hueco
 const IDLE_REAP_MS = 120_000
 const SHARD_DECAY_MS = 60_000
 const MAX_SHARD_PROBES = 16
 const DIRECTORY_CACHE_MS = 3_000
-const DIRECTORY_STALE_MS = 90_000
+// Margen amplio para no purgar salas que hibernan con jugadores quietos o dentro de una fase
+const DIRECTORY_STALE_MS = 300_000
 const ONLINE_CACHE_MS = 20_000
 const ONLINE_BROWSER_TTL_S = 20
 const ONLINE_EDGE_TTL_S = 30
 const ONLINE_SWR_TTL_S = 60
 const ONLINE_CACHE_KEY = 'https://factory-hub.internal/online'
 const REPORT_THROTTLE_MS = 4_000
-const STATS_REFRESH_MS = 15_000
-// El cliente manda ~5 poses/s (7-10 en pestañas previas): por encima de esto es un script inundando la sala
+const STATS_REFRESH_MS = 30_000
+// El cliente manda ~3 poses/s (5-10 en pestañas previas): por encima de esto es un script inundando la sala
 const MAX_MESSAGES_PER_SECOND = 40
 // Una misma IP no puede llenar una sala pública con bots; el resto de sus conexiones van a otra sala
 const MAX_PEERS_PER_IP = 4
@@ -98,6 +99,8 @@ interface HibernatingWebSocket extends WebSocket {
 interface DurableObjectState {
   acceptWebSocket(ws: WebSocket, tags?: string[]): void
   getWebSockets(tag?: string): HibernatingWebSocket[]
+  setWebSocketAutoResponse?(maybeReqResp?: WebSocketRequestResponsePair): void
+  getWebSocketAutoResponseTimestamp?(ws: WebSocket): Date | null
   waitUntil(promise: Promise<unknown>): void
 }
 
@@ -113,6 +116,12 @@ function getDefaultCache(): Cache | null {
 declare class WebSocketPair {
   0: WebSocket
   1: HibernatingWebSocket
+}
+
+declare class WebSocketRequestResponsePair {
+  constructor(request: string, response: string)
+  readonly request: string
+  readonly response: string
 }
 
 interface PeerAttachment {
@@ -503,6 +512,10 @@ export class FactoryRoom {
   constructor(ctx: DurableObjectState, env: Env) {
     this.ctx = ctx
     this.env = env
+    // Responde "pong" a "ping" en el edge sin despertar el Durable Object hibernado ni sumar duración facturable
+    if (typeof WebSocketRequestResponsePair !== 'undefined') {
+      this.ctx.setWebSocketAutoResponse?.(new WebSocketRequestResponsePair('ping', 'pong'))
+    }
   }
 
   private setRoomMeta(roomId: string, isPublic: boolean, shard: number) {
@@ -626,7 +639,8 @@ export class FactoryRoom {
     this.ensureHydrated()
     const stale: HibernatingWebSocket[] = []
     for (const [ws, data] of this.peersCache) {
-      const lastSeen = data.lastSeenAt ?? data.lastPoseAt
+      const lastAuto = this.ctx.getWebSocketAutoResponseTimestamp?.(ws)?.getTime() ?? 0
+      const lastSeen = Math.max(data.lastSeenAt ?? 0, data.lastPoseAt, lastAuto)
       if (lastSeen > 0 && now - lastSeen >= IDLE_REAP_MS) {
         stale.push(ws)
       }
@@ -840,8 +854,12 @@ export class FactoryRoom {
       return
     }
 
-    // Mensajes JSON poco frecuentes: emotes y cambio de perfil
+    // Mensajes JSON poco frecuentes: emotes y cambio de perfil (y fallback para ping si no pasó por auto-response)
     if (typeof message !== 'string' || message.length > 256) return this.kick(ws, 1009, 'Message too big')
+    if (message === 'ping') {
+      this.send(ws, 'pong')
+      return
+    }
     let data: Record<string, unknown>
     try {
       data = JSON.parse(message)
@@ -983,6 +1001,11 @@ export class FactoryRoom {
     this.messageWindows.delete(ws)
     if (!peer) return
     this.dirtyPoses.delete(peer)
+    if (this.peersCache.size <= 1 && this.flushTimer) {
+      clearTimeout(this.flushTimer)
+      this.flushTimer = null
+      this.dirtyPoses.clear()
+    }
     this.broadcast(JSON.stringify({ t: 'leave', id: peer.id }), ws)
     const nextCount = this.peersCache.size
     const urgent = nextCount === 0 || (prevCount >= MAX_PLAYERS && nextCount < MAX_PLAYERS)

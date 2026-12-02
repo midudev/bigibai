@@ -282,7 +282,7 @@ export function createPeersRenderer(opts: {
     camPos?: Vector3
   ) => {
     if (!group.visible) return
-    const lerp = Math.min(1, dt * 12)
+    const lerp = Math.min(1, dt * 7.5)
     const motion = opts.reducedMotion ? 0 : 1
     let count = 0
 
