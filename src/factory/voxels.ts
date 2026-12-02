@@ -170,3 +170,27 @@ export class Voxels {
     return geo
   }
 }
+
+// Geometría en arrays planos para cruzar entre el worker y la página sin copiarla
+export interface PackedGeometry {
+  attributes: [name: string, array: Float32Array, itemSize: number][]
+  index: Uint16Array | Uint32Array
+}
+export function packGeometry(geo: BufferGeometry, transfer: Transferable[]): PackedGeometry {
+  const attributes: PackedGeometry['attributes'] = []
+  for (const [name, attr] of Object.entries(geo.attributes)) {
+    const array = attr.array as Float32Array
+    attributes.push([name, array, attr.itemSize])
+    transfer.push(array.buffer)
+  }
+  const index = geo.index!.array as Uint16Array | Uint32Array
+  transfer.push(index.buffer)
+  return { attributes, index }
+}
+export function unpackGeometry(packed: PackedGeometry) {
+  const geo = new BufferGeometry()
+  for (const [name, array, itemSize] of packed.attributes) geo.setAttribute(name, new BufferAttribute(array, itemSize))
+  geo.setIndex(new BufferAttribute(packed.index, 1))
+  geo.computeBoundingSphere()
+  return geo
+}

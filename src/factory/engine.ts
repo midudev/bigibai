@@ -48,13 +48,33 @@ import { B, BELT, BLOCKS, D, G, H, LOOT, W, at, beltPoint, buildProps, buildSkin
 import { buildLeaf, buildPorches, paintBadges, twinklePhases } from './doors'
 import { buildDecor } from './decor'
 import { buildCounterStreamer, buildGalletin, buildSanta, buildSouthStreamer, buildYeti, buildZuloStreamer, galletinAt, type GalletinPose } from './eggs'
-import { Voxels, mulberry32 } from './voxels'
+import { Voxels, mulberry32, unpackGeometry } from './voxels'
 import { DAMAGE, SPEED_STEP, STRENGTH_STEP, shieldTime, type PlayerStats } from './stats'
 import type { StageDef, StageKind, Weapon } from './stages'
 import type { Models, StageCtx, StageHud, StageRuntime, StageSound } from './actors'
 import { createPeersRenderer } from './peers'
 import { figureAnchor, loadFigure } from './figures'
 import { wait, yieldToMain } from './tasks'
+import { startWorldWorker } from './world-client'
+import {
+  CHUNK,
+  CHUNKS_COUNT,
+  CHUNKS_X,
+  FACES,
+  GLOW,
+  LIGHT_MAX,
+  OPAQUE,
+  TILE,
+  TILE_OF,
+  aimSunRays,
+  createLighting,
+  createMesher,
+  createSunRays,
+  isOpaque,
+  palette,
+  scanRoof,
+  type ChunkArrays,
+} from './terrain'
 import type { EmoteId, LocalPose, RemotePeer } from './multiplayer'
 
 // Campo de las fases de naves (mismo valor que en stages.ts para no importarlo al arrancar)
@@ -122,7 +142,6 @@ const VIEW_KEY = 'fabrica:camara'
 const CAM_DIST = 4.2
 const SAVE_VERSION = 2
 const OPEN_ANGLE = -1.62
-const CHUNK = 32
 const SHADOW_LAYER = 1
 // La isla es grande: su niebla empieza más lejos que la de las fases
 const HUB_FOG = [60, 175]
@@ -131,7 +150,6 @@ const TALL = 1.8
 const EYE = 1.62
 const SUNRISE = 7.5
 const SUNSET = 18.5
-const LIGHT_MAX = 9
 const SUN_MIN = 0.45
 const UP = new Vector3(0, 1, 0)
 // Las hojas guardan su color: las cerradas se ven algo más frías y las hechas, con un toque verde
@@ -142,68 +160,8 @@ const TINTS: Record<DoorState, number> = {
   opened: 0xffffff,
   done: 0xd8f3e4,
 }
-const AO = [0.5, 0.68, 0.84, 1]
-// Bit de la clave de una cara que la marca como nevada
-const SNOW_BIT = 1 << 26
-const AO8 = new Uint8Array([128, 82, 41, 0])
-const OP8 = new Uint8Array([255, 191, 128, 64, 0])
-// Esquinas en orden abajo-izquierda, abajo-derecha, arriba-derecha, arriba-izquierda
-const FACES = [
-  { n: [1, 0, 0], a: [1, 2], shade: 0.84, c: [[1, 0, 1], [1, 0, 0], [1, 1, 0], [1, 1, 1]] },
-  { n: [-1, 0, 0], a: [1, 2], shade: 0.68, c: [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]] },
-  { n: [0, 1, 0], a: [0, 2], shade: 1, c: [[0, 1, 1], [1, 1, 1], [1, 1, 0], [0, 1, 0]] },
-  { n: [0, -1, 0], a: [0, 2], shade: 0.5, c: [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]] },
-  { n: [0, 0, 1], a: [0, 1], shade: 0.92, c: [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]] },
-  { n: [0, 0, -1], a: [0, 1], shade: 0.6, c: [[1, 0, 0], [0, 0, 0], [0, 1, 0], [1, 1, 0]] },
-]
 const QUAD_UV = [0, 0, 1, 0, 1, 1, 0, 1]
 
-// Una textura de 16 px por tipo de material, en un atlas de 4 x 4
-const TILE = {
-  PLATE: 0, FLOOR: 1, SOFT: 2, PLANKS: 3, CHOC: 4, LEAVES: 5, LAMP: 6, GIFT: 7,
-  PIPE: 8, BELT: 9, BOUNCE: 10, BRICK: 11, SHINGLE: 12, STRIPE: 13, GLASS: 14, COBBLE: 15,
-}
-const TILE_OF: Record<number, number> = {
-  [B.FLOOR_A]: TILE.FLOOR,
-  [B.FLOOR_B]: TILE.FLOOR,
-  [B.PIPE]: TILE.PIPE,
-  [B.PIPE_BLUE]: TILE.PIPE,
-  [B.CHOC]: TILE.CHOC,
-  [B.CHOC_LIGHT]: TILE.CHOC,
-  [B.RED]: TILE.SOFT,
-  [B.CREAM]: TILE.SOFT,
-  [B.PURPLE]: TILE.SOFT,
-  [B.SNOW]: TILE.SOFT,
-  [B.GREEN]: TILE.LEAVES,
-  [B.GLOW]: TILE.LAMP,
-  [B.TEAL]: TILE.LAMP,
-  [B.DOOR_GLOW]: TILE.LAMP,
-  [B.WOOD]: TILE.PLANKS,
-  [B.BELT_XP]: TILE.BELT,
-  [B.BELT_XN]: TILE.BELT,
-  [B.BELT_ZP]: TILE.BELT,
-  [B.BELT_ZN]: TILE.BELT,
-  [B.BOUNCE]: TILE.BOUNCE,
-  [B.GIFT]: TILE.GIFT,
-  [B.BRICK]: TILE.BRICK,
-  [B.STONE]: TILE.BRICK,
-  [B.DARK_STONE]: TILE.BRICK,
-  [B.ICE]: TILE.BRICK,
-  [B.ROOF_RED]: TILE.SHINGLE,
-  [B.ROOF_BLUE]: TILE.SHINGLE,
-  [B.CANDY]: TILE.STRIPE,
-  [B.GLASS]: TILE.GLASS,
-  [B.COBBLE]: TILE.COBBLE,
-  [B.GINGER]: TILE.SOFT,
-  [B.COAL]: TILE.SOFT,
-  [B.PINK]: TILE.SOFT,
-  [B.FRAME_WOOD]: TILE.PLANKS,
-  [B.FRAME_STONE]: TILE.BRICK,
-  [B.FRAME_CANDY]: TILE.STRIPE,
-  [B.PLASTER]: TILE.SOFT,
-  [B.TIMBER]: TILE.PLANKS,
-  [B.WINDOW]: TILE.LAMP,
-}
 
 function blockAtlas() {
   const canvas = document.createElement('canvas')
@@ -410,6 +368,7 @@ export async function createFactory(opts: FactoryOptions) {
       ((navigator as { deviceMemory?: number }).deviceMemory ?? 4) <= 4)
   // Fondo de la portada en móvil: calidad mínima para no lastrar la página
   const lite = preview && isMobile
+  const builder = startWorldWorker(lowEnd)
   const maxDpr = Math.min(
     window.devicePixelRatio || 1,
     lite ? 0.5 : preview ? 1.25 : isMobile ? (lowEnd ? 1.25 : 1.5) : 2
@@ -733,8 +692,12 @@ export async function createFactory(opts: FactoryOptions) {
   }
 
   // Mundo: la fábrica generada más los cambios guardados del jugador
-  await yieldToMain()
-  const world = generate()
+  const built = builder ? await builder.world : null
+  if (!built) {
+    builder?.dispose()
+    await yieldToMain()
+  }
+  const world = built?.world ?? generate()
   const hubBlocks = world.blocks
   const SPOT = world.spots
   const original = hubBlocks.slice()
@@ -766,38 +729,13 @@ export async function createFactory(opts: FactoryOptions) {
 
   const get = (x: number, y: number, z: number) =>
     x < 0 || y < 0 || z < 0 || x >= W || y >= H || z >= D ? B.AIR : blocks[at(x, y, z)]
-  const isOpaque = (t: number) => t !== B.AIR && t !== B.LIQUID && t !== B.DOOR_CELL
   const isSolid = (t: number) => t !== B.AIR && t !== B.LIQUID
   const occ = (x: number, y: number, z: number) => (isOpaque(get(x, y, z)) ? 1 : 0)
 
-  const palette = new Float32Array(64 * 3)
-  const palette8 = new Uint8Array(64 * 3)
   const color = new Color()
-  for (const [id, def] of Object.entries(BLOCKS)) {
-    color.set(def.color)
-    const idx3 = Number(id) * 3
-    palette.set([color.r, color.g, color.b], idx3)
-    palette8[idx3] = Math.round(color.r * 255)
-    palette8[idx3 + 1] = Math.round(color.g * 255)
-    palette8[idx3 + 2] = Math.round(color.b * 255)
-  }
 
   // Luz de farolas, ventanas y guirnaldas por celdas, y un destello en cada cara a la vista
   const CELLS = hubBlocks.length
-  const LAYER = W * D
-  const OPAQUE = new Uint8Array(64)
-  const GLOW = new Uint8Array(64)
-  for (let t = 1; t < 64; t++) {
-    OPAQUE[t] = isOpaque(t) ? 1 : 0
-    GLOW[t] = BLOCKS[t]?.glow ? 1 : 0
-  }
-  // Bloques que se cubren de nieve cuando nada los tapa por encima
-  const SNOWY = new Uint8Array(64)
-  for (const t of [
-    B.STEEL, B.STEEL_LIGHT, B.STEEL_DARK, B.PIPE, B.PIPE_BLUE, B.CHOC, B.CHOC_LIGHT, B.GOLD, B.RED, B.GREEN, B.CREAM,
-    B.WOOD, B.PURPLE, B.VAT, B.BRICK, B.STONE, B.DARK_STONE, B.ROOF_RED, B.ROOF_BLUE, B.GLASS, B.ICE, B.CANDY, B.GINGER,
-    B.COAL, B.PINK, B.FRAME, B.FRAME_WOOD, B.FRAME_STONE, B.FRAME_GOLD, B.FRAME_CANDY, B.PLASTER, B.TIMBER,
-  ]) SNOWY[t] = 1
   const hubLightVol = new Uint8Array(CELLS)
   const stageLightVol = new Uint8Array(CELLS)
   let lightVol = hubLightVol
@@ -886,71 +824,12 @@ export async function createFactory(opts: FactoryOptions) {
     glowGeo.setAttribute('color', new BufferAttribute(new Float32Array(tints), 3))
   }
 
-  // La luz se propaga celda a celda por el aire y pierde un nivel en cada paso: no atraviesa paredes
-  const queue = new Int32Array(CELLS)
-  const box = [0, 0, 0, 0, 0, 0]
-  let queued = 0
-  const shine = (i: number, level: number) => {
-    if (lightVol[i] >= level || OPAQUE[blocks[i]] || queued >= CELLS) return
-    lightVol[i] = level
-    queue[queued++] = i
-  }
-  const shineAround = (i: number, level: number) => {
-    const x = i & 127
-    const z = (i >> 7) & 127
-    const y = i >> 14
-    const inX = x >= box[0] && x <= box[3]
-    const inY = y >= box[1] && y <= box[4]
-    const inZ = z >= box[2] && z <= box[5]
-    if (inY && inZ) {
-      if (x + 1 >= box[0] && x < box[3]) shine(i + 1, level)
-      if (x > box[0] && x - 1 <= box[3]) shine(i - 1, level)
-    }
-    if (inX && inZ) {
-      if (y + 1 >= box[1] && y < box[4]) shine(i + LAYER, level)
-      if (y > box[1] && y - 1 <= box[4]) shine(i - LAYER, level)
-    }
-    if (inX && inY) {
-      if (z + 1 >= box[2] && z < box[5]) shine(i + W, level)
-      if (z > box[2] && z - 1 <= box[5]) shine(i - W, level)
-    }
-  }
-  // Recalcula solo la caja dada: se siembra con sus focos y con la luz que ya había justo fuera
+  const lighting = createLighting()
   const computeLight = (x0 = 0, y0 = 0, z0 = 0, x1 = W - 1, y1 = H - 1, z1 = D - 1) => {
-    box[0] = Math.max(0, x0)
-    box[1] = Math.max(0, y0)
-    box[2] = Math.max(0, z0)
-    box[3] = Math.min(W - 1, x1)
-    box[4] = Math.min(H - 1, y1)
-    box[5] = Math.min(D - 1, z1)
-    for (let y = box[1]; y <= box[4]; y++) {
-      for (let z = box[2]; z <= box[5]; z++) lightVol.fill(0, at(box[0], y, z), at(box[3], y, z) + 1)
-    }
-    queued = 0
-    const ex = Math.min(W - 1, box[3] + 1)
-    const ey = Math.min(H - 1, box[4] + 1)
-    const ez = Math.min(D - 1, box[5] + 1)
-    const fullHub = blocks === hubBlocks && box[0] === 0 && box[1] === 0 && box[2] === 0 && box[3] === W - 1 && box[4] === H - 1 && box[5] === D - 1
+    const fullHub = blocks === hubBlocks && x0 <= 0 && y0 <= 0 && z0 <= 0 && x1 >= W - 1 && y1 >= H - 1 && z1 >= D - 1
     if (fullHub) hubGlowCells.clear()
-    for (let y = Math.max(0, box[1] - 1); y <= ey; y++) {
-      const outY = y < box[1] || y > box[4]
-      for (let z = Math.max(0, box[2] - 1); z <= ez; z++) {
-        const outZ = outY || z < box[2] || z > box[5]
-        const row = (y << 14) | (z << 7)
-        for (let x = Math.max(0, box[0] - 1); x <= ex; x++) {
-          const i = row | x
-          if (GLOW[blocks[i]]) {
-            if (fullHub) hubGlowCells.add(i)
-            shineAround(i, LIGHT_MAX)
-          } else if (lightVol[i] > 1 && (outZ || x < box[0] || x > box[3])) queue[queued++] = i
-        }
-      }
-    }
+    lighting(blocks, lightVol, fullHub ? hubGlowCells : null, x0, y0, z0, x1, y1, z1)
     if (fullHub) hubGlowsIndexed = true
-    for (let head = 0; head < queued; head++) {
-      const level = lightVol[queue[head]] - 1
-      if (level > 0) shineAround(queue[head], level)
-    }
     lightTex.needsUpdate = true
   }
   const levelAt = (x: number, y: number, z: number) =>
@@ -962,15 +841,7 @@ export async function createFactory(opts: FactoryOptions) {
   let hubTop = 0
   let top = 0
   const computeRoof = (x0 = 0, z0 = 0, x1 = W - 1, z1 = D - 1, yMax = H - 1) => {
-    for (let z = z0; z <= z1; z++) {
-      const zOff = z << 7
-      for (let x = x0; x <= x1; x++) {
-        let y = yMax
-        while (y >= 0 && !OPAQUE[blocks[x | zOff | (y << 14)]]) y--
-        roof[x | zOff] = y
-        if (y >= top) top = y + 1
-      }
-    }
+    top = scanRoof(blocks, roof, top, x0, z0, x1, z1, yMax)
   }
 
   // Sombras proyectadas: un rayo por celda hacia el sol o la luna, con memoización en el recorrido DDA
@@ -979,61 +850,11 @@ export async function createFactory(opts: FactoryOptions) {
   const hubSunVol = new Uint8Array(CELLS)
   const stageSunVol = new Uint8Array(CELLS)
   let sunVol = hubSunVol
-  let stepX = 1
-  let stepZ = 1
-  let spanX = Infinity
-  let spanY = 1
-  let spanZ = Infinity
+  const sunRays = createSunRays()
   const setSun = (dir: Vector3) => {
     sunDir.copy(dir)
-    stepX = dir.x > 0 ? 1 : -1
-    stepZ = dir.z > 0 ? 1 : -1
-    spanX = 1 / Math.abs(dir.x)
-    spanY = 1 / dir.y
-    spanZ = 1 / Math.abs(dir.z)
+    aimSunRays(sunRays, dir.x, dir.y, dir.z)
     sunVol.fill(0)
-  }
-  const sunRayPath = new Int32Array(256)
-  const sunAt = (x: number, y: number, z: number) => {
-    if (x < 0 || y < 0 || z < 0 || x >= W || y >= H || z >= D) return 1
-    const i = x | (z << 7) | (y << 14)
-    const hit0 = sunVol[i]
-    if (hit0) return hit0 - 1
-    let lit = 1
-    let pathLen = 1
-    sunRayPath[0] = i
-    let tx = spanX * 0.5
-    let ty = spanY * 0.5
-    let tz = spanZ * 0.5
-    for (;;) {
-      if (tx < ty && tx < tz) {
-        x += stepX
-        tx += spanX
-        if (x < 0 || x >= W) break
-      } else if (ty < tz) {
-        y++
-        ty += spanY
-        if (y >= top) break
-      } else {
-        z += stepZ
-        tz += spanZ
-        if (z < 0 || z >= D) break
-      }
-      const ni = x | (z << 7) | (y << 14)
-      if (OPAQUE[blocks[ni]]) {
-        lit = 0
-        break
-      }
-      const cached = sunVol[ni]
-      if (cached) {
-        lit = cached - 1
-        break
-      }
-      if (pathLen < 256) sunRayPath[pathLen++] = ni
-    }
-    const val = lit + 1
-    for (let k = 0; k < pathLen; k++) sunVol[sunRayPath[k]] = val
-    return lit
   }
 
   const toGeometry = (pos: number[], col: number[], uv: number[], idx: number[], colorSize: number) => {
@@ -1046,39 +867,7 @@ export async function createFactory(opts: FactoryOptions) {
     return geo
   }
 
-  // Buffers reutilizables compactos (26 B/vértice en vez de 51 B/vértice) sin generar basura en el GC
-  let capV = 32768
-  let sPos = new Float32Array(capV * 3)
-  let sCol = new Uint8Array(capV * 4)
-  let sUv = new Float32Array(capV * 2)
-  let sNrm = new Int8Array(capV * 3)
-  let sOcc = new Uint8Array(capV * 2)
-  let sTile = new Uint8Array(capV)
-  let sIdx = new Uint32Array((capV >> 2) * 6)
-  const ensureScratch = (needV: number) => {
-    if (needV <= capV) return
-    while (capV < needV) capV <<= 1
-    const grow = <T extends Float32Array | Int8Array | Uint8Array | Uint32Array>(
-      old: T,
-      Ctor: new (len: number) => T,
-      len: number
-    ) => {
-      const next = new Ctor(len)
-      next.set(old)
-      return next
-    }
-    sPos = grow(sPos, Float32Array, capV * 3)
-    sCol = grow(sCol, Uint8Array, capV * 4)
-    sUv = grow(sUv, Float32Array, capV * 2)
-    sNrm = grow(sNrm, Int8Array, capV * 3)
-    sOcc = grow(sOcc, Uint8Array, capV * 2)
-    sTile = grow(sTile, Uint8Array, capV)
-    sIdx = grow(sIdx, Uint32Array, (capV >> 2) * 6)
-  }
-
   // Solo se generan las caras a la vista, con greedy meshing, oclusión ambiental, sombra y luz por vértice
-  const CHUNKS_X = W / CHUNK
-  const CHUNKS_COUNT = CHUNKS_X * (D / CHUNK)
   const hubTerrain = fixed(new Group())
   const stageTerrain = fixed(new Group())
   stageTerrain.visible = false
@@ -1107,294 +896,30 @@ export async function createFactory(opts: FactoryOptions) {
     light.uSunDir.value.copy(sunDir)
     for (let ci = 0; ci < chunks.length; ci++) pending.add(ci)
   }
-  const maskKey = new Int32Array(CHUNK * H)
-  const buildChunk = (ci: number) => {
-    const x0 = (ci % CHUNKS_X) * CHUNK
-    const z0 = Math.floor(ci / CHUNKS_X) * CHUNK
-    let yMax = -1
-    for (let z = z0; z < z0 + CHUNK; z++) {
-      const zOff = z << 7
-      for (let x = x0; x < x0 + CHUNK; x++) {
-        const r = roof[x | zOff]
-        if (r > yMax) yMax = r
-      }
-    }
+  const mesher = createMesher()
+  const chunkGeometry = (a: ChunkArrays) => {
+    const geo = new BufferGeometry()
+    geo.setAttribute('position', new BufferAttribute(a.position, 3))
+    geo.setAttribute('color', new BufferAttribute(a.color, 4, true))
+    geo.setAttribute('uv', new BufferAttribute(a.uv, 2))
+    geo.setAttribute('normal', new BufferAttribute(a.normal, 3))
+    geo.setAttribute('aOcc', new BufferAttribute(a.occ, 2, true))
+    geo.setAttribute('aTile', new BufferAttribute(a.tile, 1))
+    geo.setIndex(new BufferAttribute(a.index, 1))
+    geo.computeBoundingSphere()
+    return geo
+  }
+  const placeChunk = (ci: number, arrays: ChunkArrays | null) => {
     const old = chunks[ci]
     if (old) {
       terrainGroup.remove(old)
       old.geometry.dispose()
       chunks[ci] = null
     }
-    if (yMax < 0) return
-
-    let vCount = 0
-    let iCount = 0
-
-    const emitQuad = (
-      x0v: number, y0v: number, z0v: number,
-      x1v: number, y1v: number, z1v: number,
-      x2v: number, y2v: number, z2v: number,
-      x3v: number, y3v: number, z3v: number,
-      nx: number, ny: number, nz: number,
-      key: number, rw: number, rh: number
-    ) => {
-      ensureScratch(vCount + 4)
-      const base = vCount
-      const p3 = base * 3
-      const p4 = base * 4
-      const p2 = base * 2
-      const t = key & 63
-      const r = palette8[t * 3]
-      const g = palette8[t * 3 + 1]
-      const b = palette8[t * 3 + 2]
-      const tile = (TILE_OF[t] ?? TILE.PLATE) | (key & SNOW_BIT ? 16 : 0)
-      const em = GLOW[t] ? 255 : 0
-      const ao0i = (key >> 6) & 3
-      const ao1i = (key >> 8) & 3
-      const ao2i = (key >> 10) & 3
-      const ao3i = (key >> 12) & 3
-      const ao0 = AO[ao0i]
-      const ao1 = AO[ao1i]
-      const ao2 = AO[ao2i]
-      const ao3 = AO[ao3i]
-      const op0 = (key >> 14) & 7
-      const op1 = (key >> 17) & 7
-      const op2 = (key >> 20) & 7
-      const op3 = (key >> 23) & 7
-
-      sPos[p3] = x0v; sPos[p3 + 1] = y0v; sPos[p3 + 2] = z0v
-      sPos[p3 + 3] = x1v; sPos[p3 + 4] = y1v; sPos[p3 + 5] = z1v
-      sPos[p3 + 6] = x2v; sPos[p3 + 7] = y2v; sPos[p3 + 8] = z2v
-      sPos[p3 + 9] = x3v; sPos[p3 + 10] = y3v; sPos[p3 + 11] = z3v
-
-      for (let k = 0; k < 4; k++) {
-        const k3 = p3 + k * 3
-        const k4 = p4 + k * 4
-        sNrm[k3] = nx; sNrm[k3 + 1] = ny; sNrm[k3 + 2] = nz
-        sCol[k4] = r; sCol[k4 + 1] = g; sCol[k4 + 2] = b; sCol[k4 + 3] = em
-        sTile[base + k] = tile
-      }
-      sOcc[p2] = AO8[ao0i]; sOcc[p2 + 1] = OP8[op0]
-      sOcc[p2 + 2] = AO8[ao1i]; sOcc[p2 + 3] = OP8[op1]
-      sOcc[p2 + 4] = AO8[ao2i]; sOcc[p2 + 5] = OP8[op2]
-      sOcc[p2 + 6] = AO8[ao3i]; sOcc[p2 + 7] = OP8[op3]
-
-      sUv[p2] = 0; sUv[p2 + 1] = 0
-      sUv[p2 + 2] = rw; sUv[p2 + 3] = 0
-      sUv[p2 + 4] = rw; sUv[p2 + 5] = rh
-      sUv[p2 + 6] = 0; sUv[p2 + 7] = rh
-
-      const l0 = ao0 * (0.58 + op0 * 0.105)
-      const l1 = ao1 * (0.58 + op1 * 0.105)
-      const l2 = ao2 * (0.58 + op2 * 0.105)
-      const l3 = ao3 * (0.58 + op3 * 0.105)
-      if (l0 + l2 >= l1 + l3) {
-        sIdx[iCount] = base; sIdx[iCount + 1] = base + 1; sIdx[iCount + 2] = base + 2
-        sIdx[iCount + 3] = base; sIdx[iCount + 4] = base + 2; sIdx[iCount + 5] = base + 3
-      } else {
-        sIdx[iCount] = base + 1; sIdx[iCount + 1] = base + 2; sIdx[iCount + 2] = base + 3
-        sIdx[iCount + 3] = base + 1; sIdx[iCount + 4] = base + 3; sIdx[iCount + 5] = base
-      }
-      vCount += 4
-      iCount += 6
-    }
-
-    // Empaqueta (t, ao0..3, open0..3) en 26 bits para fusionar también tiras 1D con gradiente lineal de AO/sombra
-    const UNIFORM_GLOW_BITS = (3 << 6) | (3 << 8) | (3 << 10) | (3 << 12) | (4 << 14) | (4 << 17) | (4 << 20) | (4 << 23)
-    const snowCaps = blocks === hubBlocks
-    const packCell = (x: number, y: number, z: number, t: number, f: number, sunlit: boolean) => {
-      if (GLOW[t]) return t | UNIFORM_GLOW_BITS
-      const face = FACES[f]
-      const n = face.n
-      const px = x + n[0]
-      const py = y + n[1]
-      const pz = z + n[2]
-      const fs = sunlit ? sunAt(px, py, pz) : 1
-      let key = t | (snowCaps && f !== 3 && SNOWY[t] && y >= roof[x | (z << 7)] ? SNOW_BIT : 0)
-      for (let k = 0; k < 4; k++) {
-        const c = face.c[k]
-        const o1 = c[face.a[0]] * 2 - 1
-        const o2 = c[face.a[1]] * 2 - 1
-        const ux = face.a[0] === 0 ? o1 : 0
-        const uy = face.a[0] === 1 ? o1 : 0
-        const wy = face.a[1] === 1 ? o2 : 0
-        const wz = face.a[1] === 2 ? o2 : 0
-        const s1 = occ(px + ux, py + uy, pz)
-        const s2 = occ(px, py + wy, pz + wz)
-        const s3 = occ(px + ux, py + uy + wy, pz + wz)
-        const hid = s3 || (s1 && s2)
-        const open = sunlit
-          ? fs +
-            (s1 ? fs : sunAt(px + ux, py + uy, pz)) +
-            (s2 ? fs : sunAt(px, py + wy, pz + wz)) +
-            (hid ? fs : sunAt(px + ux, py + uy + wy, pz + wz))
-          : 4
-        const aoIdx = s1 && s2 ? 0 : 3 - s1 - s2 - s3
-        key |= (aoIdx << (6 + k * 2)) | (open << (14 + k * 3))
-      }
-      return key
-    }
-
-    const greedyMerge = (w: number, h: number, emit: (i: number, j: number, rw: number, rh: number, key: number) => void) => {
-      for (let j = 0; j < h; j++) {
-        const row = j * w
-        for (let i = 0; i < w; ) {
-          const key = maskKey[row + i]
-          if (!key) {
-            i++
-            continue
-          }
-          const ao0 = (key >> 6) & 3
-          const ao1 = (key >> 8) & 3
-          const ao2 = (key >> 10) & 3
-          const ao3 = (key >> 12) & 3
-          const op0 = (key >> 14) & 7
-          const op1 = (key >> 17) & 7
-          const op2 = (key >> 20) & 7
-          const op3 = (key >> 23) & 7
-          // Solo se fusiona a lo largo de un eje si la iluminación es constante en ese eje (interpolación 100 % exacta)
-          const constU = ao0 === ao1 && ao3 === ao2 && op0 === op1 && op3 === op2
-          const constV = ao0 === ao3 && ao1 === ao2 && op0 === op3 && op1 === op2
-          let rw = 1
-          if (constU) {
-            while (i + rw < w && maskKey[row + i + rw] === key) rw++
-          }
-          let rh = 1
-          if (constV) {
-            outer: while (j + rh < h) {
-              const nextRow = (j + rh) * w + i
-              for (let k = 0; k < rw; k++) {
-                if (maskKey[nextRow + k] !== key) break outer
-              }
-              rh++
-            }
-          }
-          for (let dj = 0; dj < rh; dj++) maskKey.fill(0, (j + dj) * w + i, (j + dj) * w + i + rw)
-          emit(i, j, rw, rh, key)
-          i += rw
-        }
-      }
-    }
-
-    const hSlice = yMax + 1
-    // Caras +X (0) y -X (1): planos en x, máscara (z, y)
-    for (let f = 0; f < 2; f++) {
-      const nx = f === 0 ? 1 : -1
-      const sunlit = nx * sunDir.x > 0
-      for (let lx = 0; lx < CHUNK; lx++) {
-        const x = x0 + lx
-        const px = x + nx
-        let any = false
-        for (let y = 0; y <= yMax; y++) {
-          const yOff = y << 14
-          const row = y * CHUNK
-          for (let lz = 0; lz < CHUNK; lz++) {
-            const z = z0 + lz
-            const t = blocks[x | (z << 7) | yOff]
-            if (!OPAQUE[t] || (px >= 0 && px < W && OPAQUE[blocks[px | (z << 7) | yOff]])) {
-              maskKey[row + lz] = 0
-              continue
-            }
-            maskKey[row + lz] = packCell(x, y, z, t, f, sunlit)
-            any = true
-          }
-        }
-        if (!any) continue
-        const fx = f === 0 ? x + 1 : x
-        greedyMerge(CHUNK, hSlice, (i, j, rw, rh, key) => {
-          const zs = z0 + i
-          if (f === 0) emitQuad(fx, j, zs + rw, fx, j, zs, fx, j + rh, zs, fx, j + rh, zs + rw, 1, 0, 0, key, rw, rh)
-          else emitQuad(fx, j, zs, fx, j, zs + rw, fx, j + rh, zs + rw, fx, j + rh, zs, -1, 0, 0, key, rw, rh)
-        })
-      }
-    }
-
-    // Caras +Y (2) y -Y (3): planos en y, máscara (x, z)
-    for (let f = 2; f < 4; f++) {
-      const ny = f === 2 ? 1 : -1
-      const sunlit = ny > 0
-      for (let y = 0; y <= yMax; y++) {
-        const py = y + ny
-        const yOff = y << 14
-        const pyOff = py << 14
-        let any = false
-        for (let lz = 0; lz < CHUNK; lz++) {
-          const z = z0 + lz
-          const zOff = z << 7
-          const row = lz * CHUNK
-          for (let lx = 0; lx < CHUNK; lx++) {
-            const x = x0 + lx
-            const t = blocks[x | zOff | yOff]
-            if (!OPAQUE[t] || (py >= 0 && py < H && OPAQUE[blocks[x | zOff | pyOff]])) {
-              maskKey[row + lx] = 0
-              continue
-            }
-            maskKey[row + lx] = packCell(x, y, z, t, f, sunlit)
-            any = true
-          }
-        }
-        if (!any) continue
-        const fy = f === 2 ? y + 1 : y
-        greedyMerge(CHUNK, CHUNK, (i, j, rw, rh, key) => {
-          const xs = x0 + i
-          const zs = z0 + j
-          if (f === 2) emitQuad(xs, fy, zs + rh, xs + rw, fy, zs + rh, xs + rw, fy, zs, xs, fy, zs, 0, 1, 0, key, rw, rh)
-          else emitQuad(xs, fy, zs, xs + rw, fy, zs, xs + rw, fy, zs + rh, xs, fy, zs + rh, 0, -1, 0, key, rw, rh)
-        })
-      }
-    }
-
-    // Caras +Z (4) y -Z (5): planos en z, máscara (x, y)
-    for (let f = 4; f < 6; f++) {
-      const nz = f === 4 ? 1 : -1
-      const sunlit = nz * sunDir.z > 0
-      for (let lz = 0; lz < CHUNK; lz++) {
-        const z = z0 + lz
-        const pz = z + nz
-        const zOff = z << 7
-        const pzOff = pz << 7
-        let any = false
-        for (let y = 0; y <= yMax; y++) {
-          const yOff = y << 14
-          const row = y * CHUNK
-          for (let lx = 0; lx < CHUNK; lx++) {
-            const x = x0 + lx
-            const t = blocks[x | zOff | yOff]
-            if (!OPAQUE[t] || (pz >= 0 && pz < D && OPAQUE[blocks[x | pzOff | yOff]])) {
-              maskKey[row + lx] = 0
-              continue
-            }
-            maskKey[row + lx] = packCell(x, y, z, t, f, sunlit)
-            any = true
-          }
-        }
-        if (!any) continue
-        const fz = f === 4 ? z + 1 : z
-        greedyMerge(CHUNK, hSlice, (i, j, rw, rh, key) => {
-          const xs = x0 + i
-          if (f === 4) emitQuad(xs, j, fz, xs + rw, j, fz, xs + rw, j + rh, fz, xs, j + rh, fz, 0, 0, 1, key, rw, rh)
-          else emitQuad(xs + rw, j, fz, xs, j, fz, xs, j + rh, fz, xs + rw, j + rh, fz, 0, 0, -1, key, rw, rh)
-        })
-      }
-    }
-
-    if (!vCount) return
-    const geo = new BufferGeometry()
-    geo.setAttribute('position', new BufferAttribute(sPos.slice(0, vCount * 3), 3))
-    geo.setAttribute('color', new BufferAttribute(sCol.slice(0, vCount * 4), 4, true))
-    geo.setAttribute('uv', new BufferAttribute(sUv.slice(0, vCount * 2), 2))
-    geo.setAttribute('normal', new BufferAttribute(sNrm.slice(0, vCount * 3), 3))
-    geo.setAttribute('aOcc', new BufferAttribute(sOcc.slice(0, vCount * 2), 2, true))
-    geo.setAttribute('aTile', new BufferAttribute(sTile.slice(0, vCount), 1))
-    geo.setIndex(
-      new BufferAttribute(
-        vCount > 65535 ? sIdx.slice(0, iCount) : new Uint16Array(sIdx.subarray(0, iCount)),
-        1
-      )
-    )
-    geo.computeBoundingSphere()
-    chunks[ci] = castShadow(fixed(new Mesh(geo, mat), terrainGroup))
+    if (arrays) chunks[ci] = castShadow(fixed(new Mesh(chunkGeometry(arrays), mat), terrainGroup))
   }
+  const buildChunk = (ci: number) =>
+    placeChunk(ci, mesher({ blocks, roof, top, snowCaps: blocks === hubBlocks, sun: sunRays, sunVol }, ci))
 
   // Chocolate fundido: una sola malla con la textura en movimiento (solo en la fábrica)
   let liquid: Mesh | null = null
@@ -1914,11 +1439,15 @@ export async function createFactory(opts: FactoryOptions) {
     }
   }
 
-  await yieldToMain()
   // Pórticos de las puertas, adornos de la isla y bombillas que titilan cada una a su ritmo
-  const porchParts = buildPorches(slots)
-  await yieldToMain()
-  const decorParts = buildDecor(original, world.lights, world.wheels, lowEnd)
+  if (!built) await yieldToMain()
+  const porchParts = built
+    ? { porches: unpackGeometry(built.porches), bulbs: unpackGeometry(built.porchBulbs) }
+    : buildPorches(slots)
+  if (!built) await yieldToMain()
+  const decorParts = built
+    ? { decor: unpackGeometry(built.decor), bulbs: unpackGeometry(built.decorBulbs) }
+    : buildDecor(original, world.lights, world.wheels, lowEnd)
   const porches = castShadow(fixed(new Mesh(porchParts.porches, matProp)))
   const decor = castShadow(fixed(new Mesh(decorParts.decor, matProp)))
   const bulbMat = new ShaderMaterial({
@@ -2213,8 +1742,21 @@ export async function createFactory(opts: FactoryOptions) {
   updateBeacon()
   const bootX = save?.p?.length === 5 && save.p.every(Number.isFinite) ? save.p[0] : world.spawn.x
   const bootZ = save?.p?.length === 5 && save.p.every(Number.isFinite) ? save.p[2] : world.spawn.z
-  await yieldToMain()
-  rebuildWorld(undefined, false, [bootX, bootZ])
+  const terrain = built && builder ? await builder.terrain(hubBlocks, [sunDir.x, sunDir.y, sunDir.z]) : null
+  builder?.dispose()
+  if (terrain) {
+    pending.clear()
+    lightVol.set(terrain.lightVol)
+    lightTex.needsUpdate = true
+    buildGlows()
+    roof.set(terrain.roof)
+    top = hubTop = terrain.top
+    sunVol.set(terrain.sunVol)
+    terrain.chunks.forEach((arrays, ci) => placeChunk(ci, arrays))
+  } else {
+    await yieldToMain()
+    rebuildWorld(undefined, false, [bootX, bootZ])
+  }
   hubSunDir.copy(sunDir)
   await yieldToMain()
   buildLiquid()
