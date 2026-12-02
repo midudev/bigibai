@@ -34,6 +34,10 @@ export type StageSound =
   | 'checkpoint'
   | 'bossdown'
   | 'boom'
+  | 'squeak'
+  | 'grow'
+  | 'shrink'
+  | 'thud'
 
 export interface StageCtx {
   scene: Scene
@@ -570,6 +574,21 @@ const MODEL_BUILDERS = {
     blaster.box(-0.06, 0.07, -0.3, 0.12, 0.08, 0.16, 0x21c7b0, glow)
     return blaster.build()
   },
+  seed: () => {
+    const seed = new Voxels(46)
+    const shell = 0x2b2b33
+    seed.box(-0.24, -0.5, -0.13, 0.48, 1, 0.26, shell)
+    seed.box(-0.17, 0.5, -0.1, 0.34, 0.2, 0.2, shell)
+    seed.box(-0.08, 0.7, -0.06, 0.16, 0.14, 0.12, shell)
+    seed.box(-0.16, -0.64, -0.1, 0.32, 0.14, 0.2, shell)
+    for (const x of [-0.15, 0.07]) seed.box(x, -0.44, -0.14, 0.08, 1.06, 0.28, 0xf2e6c9, glow)
+    return seed.build()
+  },
+  beam: () => {
+    const beam = new Voxels(47)
+    beam.box(-0.1, 0, -0.1, 0.2, 1, 0.2, 0xffe08a, glow)
+    return beam.build()
+  },
   cube: () => {
     const cube = new Voxels(43)
     cube.box(-0.5, -0.5, -0.5, 1, 1, 1, 0xffffff)
@@ -955,7 +974,7 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
   const { mode } = species
   const critter = def.critters.map((c, i) => ({
     ...c, hx: c.x, hz: c.z, a: i * 1.7, alive: true, hp: def.critterHp * DAMAGE, flash: 0, think: 0, dying: 0, wait: c.delay ?? 0, awake: mode !== 'mimic', hidden: true,
-    target: null as unknown as Target,
+    grow: 1, squash: false, target: null as unknown as Target,
   }))
   const critters = critter.length ? add(new InstancedMesh(models[species.model], ctx.mat, critter.length)) : null
   const counted = def.kind === 'horde' || def.kind === 'hunt'
@@ -1023,7 +1042,8 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
         const k = 1 - Math.max(0, c.dying) / CRITTER_DYING
         q.setFromAxisAngle(up, c.a)
         const size = 1.25 - k * 0.5
-        critters.setMatrixAt(i, m4.compose(p.set(c.x, c.y + Math.sin(k * Math.PI) * 0.6, c.z), q, s.set(size, size, size)))
+        if (c.squash) critters.setMatrixAt(i, m4.compose(p.set(c.x, c.y + 0.02, c.z), q, s.set(1.7, 0.14, 1.7)))
+        else critters.setMatrixAt(i, m4.compose(p.set(c.x, c.y + Math.sin(k * Math.PI) * 0.6, c.z), q, s.set(size, size, size)))
         c.hidden = false
         dirty = true
         continue
@@ -1058,15 +1078,25 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
           ctx.say('¡Ese regalo muerde!')
         }
       } else {
-        // Laberinto: deambula y persigue de cerca
-        speed = mode === 'mimic' ? 3.1 : 2
-        hop = mode === 'mimic' ? 0.3 : 0.12
+        // Laberinto: deambula y persigue de cerca; si el jugador es gigante, huye
+        const panic = giant > 0
+        speed = mode === 'mimic' ? 3.1 : panic ? 3.4 : 2
+        hop = mode === 'mimic' || panic ? 0.3 : 0.12
         c.think -= dt
         const blocked = !free(c, c.a, 0.8)
         if (blocked || c.think <= 0) {
-          c.think = 0.9
+          c.think = panic ? 0.4 : 0.9
           const chase = Math.abs(pos.x - c.x) > Math.abs(pos.z - c.z) ? (pos.x > c.x ? Math.PI / 2 : -Math.PI / 2) : pos.z > c.z ? 0 : Math.PI
-          if (far < 9 && !blocked && free(c, chase, 0.9)) {
+          if (panic) {
+            let best = -Infinity
+            for (const a of axesBuf) {
+              const away = Math.sin(a) * (c.x - pos.x) + Math.cos(a) * (c.z - pos.z) + Math.random() * 2
+              if (away > best && free(c, a, 0.9)) {
+                best = away
+                c.a = a
+              }
+            }
+          } else if (far < 9 && !blocked && free(c, chase, 0.9)) {
             c.a = chase
           } else {
             for (let k = 3; k > 0; k--) {
@@ -1088,14 +1118,177 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
       c.z += Math.cos(c.a) * speed * hard * dt
       c.target.x = c.x
       c.target.z = c.z
+      if (giant > 0 && far < GIANT.feet) {
+        squash(i)
+        continue
+      }
       if (c.awake && far < 0.75 && Math.abs(pos.y - c.y) < 1.2) ctx.hurt(pos.x - c.x, pos.z - c.z)
+      c.grow = Math.min(1, c.grow + dt / 1.4)
+      const size = 0.45 + c.grow * 0.55
       q.setFromAxisAngle(up, c.a)
-      critters.setMatrixAt(i, m4.compose(p.set(c.x, c.y + Math.abs(Math.sin(time * 9 + i)) * hop, c.z), q, s.set(1, 1, 1)))
+      critters.setMatrixAt(i, m4.compose(p.set(c.x, c.y + Math.abs(Math.sin(time * 9 + i)) * hop, c.z), q, s.set(size, size, size)))
       c.hidden = false
       dirty = true
       ctx.blob(c.x, c.y, c.z, 0.45)
     }
     if (dirty) critters.instanceMatrix.needsUpdate = true
+  }
+
+  // Plaga del laberinto: cada poco nacen crías mientras queden al menos dos hámsters
+  const breeding = def.kind === 'maze'
+  let litter = 12
+  let litters = 0
+  const hatch = (i: number, from: (typeof critter)[number]) => {
+    const c = critter[i]
+    Object.assign(c, {
+      x: from.x, z: from.z, a: from.a + Math.PI, alive: true, hp: def.critterHp * DAMAGE,
+      flash: 0, think: 0, dying: 0, wait: 0, grow: 0, squash: false,
+    })
+    Object.assign(c.target, { x: c.x, y: c.y + 0.3, z: c.z })
+    if (!targets.includes(c.target)) targets.push(c.target)
+    critters!.setColorAt(i, color.set(0xffffff))
+    critters!.instanceColor!.needsUpdate = true
+    ctx.burst(c.x - 0.5, c.y + 0.5, c.z - 0.5, 0xff8fb8, 10)
+  }
+  const updateBreeding = (dt: number) => {
+    if (!breeding || giant > 0) return
+    litter -= dt
+    if (litter > 0) return
+    litter = 12 / hard
+    const adults = critter.filter((c) => c.alive && c.wait <= 0)
+    if (adults.length < 2) return
+    let born = 0
+    for (let i = 0; i < critter.length && born < Math.ceil(adults.length / 3); i++) {
+      const c = critter[i]
+      if (c.wait !== Infinity && (c.alive || c.dying > 0)) continue
+      hatch(i, adults[born++ % adults.length])
+    }
+    if (!born) return
+    ctx.sound('squeak')
+    ctx.say(litters++ ? `¡Han nacido ${born} ${born === 1 ? 'hámster más' : 'hámsters más'}!` : '¡Los hámsters se multiplican!')
+  }
+
+  // Pipas gigantes: unos segundos de gigante por encima de los setos
+  const GIANT = { time: 8, size: 2.2, feet: 1.6, pound: 5, launch: 15 }
+  const hedges = def.hedges
+  let giant = 0
+  let grown = 1
+  let stomped = 0
+  let stepT = 0
+  let giantTick = -1
+  const seedLeft = def.seeds.map(() => true)
+  const seeds = def.seeds.length ? add(new InstancedMesh(models.seed, ctx.mat, def.seeds.length)) : null
+  const beams = def.seeds.length ? add(new InstancedMesh(models.beam, ctx.mat, def.seeds.length), false) : null
+  const squash = (i: number) => {
+    const c = critter[i]
+    if (!c.alive) return
+    c.alive = false
+    c.squash = true
+    c.dying = 0.9
+    targets.splice(targets.indexOf(c.target), 1)
+    critters!.setColorAt(i, color.set(0xffffff))
+    critters!.instanceColor!.needsUpdate = true
+    stomped++
+    pop(c.x, c.y + 1.4, c.z, stomped, stomped >= 3)
+    ctx.burst(c.x - 0.5, c.y, c.z - 0.5, species.hex, 14)
+    ctx.sound('squeak')
+  }
+  const pound = (reach: number) => {
+    ctx.shake(0.5)
+    ctx.sound('slam')
+    shock(pos.x, pos.y + 0.05, pos.z, 18, reach, 0xffe08a, true)
+    for (let i = 0; i < critter.length; i++) {
+      const c = critter[i]
+      if (c.alive && c.wait <= 0 && Math.hypot(c.x - pos.x, c.z - pos.z) < reach) squash(i)
+    }
+    return true
+  }
+  const shrink = () => {
+    giant = 0
+    giantTick = -1
+    ctx.hud({ boss: null })
+    ctx.sound('shrink')
+    ctx.burst(pos.x - 0.5, pos.y + 0.5, pos.z - 0.5, 0xffe08a, 16)
+    if (hedges) {
+      // Baja al hueco libre más cercano para no quedarse encima de los setos
+      const bx = Math.floor(pos.x)
+      const bz = Math.floor(pos.z)
+      let best = Infinity
+      let tx = pos.x
+      let tz = pos.z
+      for (let dz = -3; dz <= 3; dz++) {
+        for (let dx = -3; dx <= 3; dx++) {
+          const x = bx + dx
+          const z = bz + dz
+          const d = dx * dx + dz * dz
+          if (d >= best || x <= hedges.x0 || z <= hedges.z0 || x >= hedges.x1 - 1 || z >= hedges.z1 - 1) continue
+          if (ctx.solid(x, hedges.floor, z) || ctx.solid(x, hedges.floor + 2, z)) continue
+          best = d
+          tx = x + 0.5
+          tz = z + 0.5
+        }
+      }
+      pos.x = tx
+      pos.z = tz
+      vel.set(0, 0, 0)
+    }
+    if (stomped) ctx.say(`¡${stomped} ${stomped === 1 ? 'hámster aplastado' : 'hámsters aplastados'}!`)
+  }
+  const updateSeeds = (dt: number) => {
+    if (!seeds || !beams) return
+    q.setFromAxisAngle(up, time * 2)
+    let n = 0
+    for (let i = 0; i < def.seeds.length; i++) {
+      if (!seedLeft[i]) continue
+      const c = def.seeds[i]
+      const dx = c[0] - pos.x
+      const dz = c[2] - pos.z
+      const dy = giant > 0 ? 0 : c[1] - pos.y - 0.9
+      if (dx * dx + dy * dy + dz * dz < (giant > 0 ? 4 : 1.8)) {
+        seedLeft[i] = false
+        if (giant <= 0) stomped = 0
+        giant = GIANT.time
+        vel.y = Math.max(vel.y, GIANT.launch)
+        ctx.sound('grow')
+        ctx.shake(0.4)
+        ctx.burst(c[0] - 0.5, c[1], c[2] - 0.5, 0xffe08a, 24)
+        ctx.say('¡GIGANTE! Písalos o ataca para dar un pisotón')
+        continue
+      }
+      seeds.setMatrixAt(n, m4.compose(p.set(c[0], c[1] + Math.sin(time * 3 + i) * 0.2, c[2]), q, s.set(1.5, 1.5, 1.5)))
+      beams.setMatrixAt(n, m4.compose(p.set(c[0], hedges ? hedges.floor : c[1], c[2]), q, s.set(1 + Math.sin(time * 6 + i) * 0.3, 9, 1 + Math.sin(time * 6 + i) * 0.3)))
+      n++
+      ctx.blob(c[0], c[1] - 0.9, c[2], 0.5)
+    }
+    seeds.count = n
+    beams.count = n
+    if (n > 0) {
+      seeds.instanceMatrix.needsUpdate = true
+      beams.instanceMatrix.needsUpdate = true
+    }
+    if (giant <= 0) {
+      grown += (1 - grown) * Math.min(1, dt * 8)
+      return
+    }
+    giant -= dt
+    grown += (GIANT.size - grown) * Math.min(1, dt * 5)
+    if (hedges) {
+      pos.x = Math.max(hedges.x0 + 0.4, Math.min(hedges.x1 - 0.4, pos.x))
+      pos.z = Math.max(hedges.z0 + 0.4, Math.min(hedges.z1 - 0.4, pos.z))
+      stepT -= dt
+      if (stepT <= 0 && Math.hypot(vel.x, vel.z) > 1.5 && Math.abs(pos.y - hedges.top) < 0.1) {
+        stepT = 0.38
+        ctx.shake(0.16)
+        ctx.sound('thud')
+      }
+    }
+    const tick = Math.ceil(giant * 5)
+    if (tick !== giantTick) {
+      if (giantTick > 10 && tick <= 10) ctx.say('¡Que encoges!')
+      giantTick = tick
+      ctx.hud({ boss: { name: '¡Gigante!', hp: giant, max: GIANT.time } })
+    }
+    if (giant <= 0) shrink()
   }
 
   // Monedas del laberinto y cuenta atrás
@@ -1111,9 +1304,9 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
       if (!coinLeft[i]) continue
       const c = def.coins[i]
       const dx = c[0] - pos.x
-      const dy = c[1] - pos.y - 0.9
+      const dy = giant > 0 ? 0 : c[1] - pos.y - 0.9
       const dz = c[2] - pos.z
-      if (dx * dx + dy * dy + dz * dz < 1.69) {
+      if (dx * dx + dy * dy + dz * dz < (giant > 0 ? 4 : 1.69)) {
         coinLeft[i] = false
         const left = coinLeft.filter(Boolean).length
         ctx.sound('coin')
@@ -2158,6 +2351,8 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
       if (bossMesh?.visible) ctx.blob(bossMesh.position.x, boss.dying ? arena.y : bossMesh.position.y - hopY, bossMesh.position.z, 1.9 * bossMesh.scale.x)
       updateBeams()
       updateCritters(dt)
+      updateBreeding(dt)
+      updateSeeds(dt)
       updateGlobe(dt)
       updateMarbles(dt)
       updateTraps()
@@ -2213,6 +2408,12 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
     // Plataformas móviles y galletas quebradizas: sostienen y arrastran al jugador
     ride(pPos: Vector3, pVel: Vector3, half: number) {
       if (pVel.y > 0.1) return false
+      // De gigante se anda por encima de los setos
+      if (giant > 0 && hedges && pPos.y <= hedges.top + 0.28 && pPos.y >= hedges.top - 0.6) {
+        pPos.y = hedges.top
+        pVel.y = 0
+        return true
+      }
       for (const pl of plats) {
         if (pl.switchId !== undefined && !switched.has(pl.switchId)) continue
         const top = pl.cy + 1
@@ -2251,7 +2452,10 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
       return false
     },
     boost() {
-      return turbo > 0
+      return turbo > 0 || giant > 0
+    },
+    size() {
+      return grown
     },
     // Estado para las pruebas automáticas
     peek() {
@@ -2260,7 +2464,9 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
         boss: def.boss ? { x: boss.x, y: boss.y, z: boss.z, weak: boss.weak, hp: boss.hp, state: boss.state, lane: boss.vz, aim: bossTarget.y } : null,
         waves: wave.filter((w) => w.on).map((w) => ({ x: w.x, z: w.z, r: w.r })),
         coins: def.coins.filter((_, i) => coinLeft[i]),
-        critters: critter.filter((c) => c.alive).map((c) => ({ x: c.x, y: c.y, z: c.z })),
+        critters: critter.filter((c) => c.alive && c.wait <= 0).map((c) => ({ x: c.x, y: c.y, z: c.z })),
+        seeds: def.seeds.filter((_, i) => seedLeft[i]),
+        giant,
         level,
         traps: def.traps,
       }
@@ -2268,6 +2474,10 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
     // Devuelve si ha habido ataque, para animar el arma
     attack(eye: Vector3, dir: Vector3) {
       if (cooldown > 0 || ended) return false
+      if (giant > 0) {
+        cooldown = 0.55
+        return pound(GIANT.pound)
+      }
       if (def.weapon === 'snow') {
         cooldown = 0.24
         const gold = golden > 0
@@ -2289,6 +2499,7 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
     special(eye: Vector3, dir: Vector3) {
       if (special > 0 || ended) return false
       special = 2.5
+      if (giant > 0) return pound(GIANT.pound + 2)
       if (def.weapon === 'snow') {
         fire(eye.x + dir.x, eye.y - 0.1 + dir.y, eye.z + dir.z, dir.x * 24, dir.y * 24 + 1.5, dir.z * 24, false, 6, 0x9fe8ff, 2.6, 0, 5)
         ctx.sound('roar')

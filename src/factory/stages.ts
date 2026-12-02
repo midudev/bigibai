@@ -74,6 +74,9 @@ export interface StageDef {
   route: Vec3[]
   // Chocolatinas doradas opcionales: cogerlas todas da la tercera estrella
   bonus: Vec3[]
+  // Pipas gigantes del laberinto: hacen crecer por encima de los setos
+  seeds: Vec3[]
+  hedges: { x0: number; z0: number; x1: number; z1: number; floor: number; top: number } | null
   goal: Vec3 | null
   // Trampas del parkour: sopletes en los huecos y prensas sobre las plataformas
   traps: { kind: 'jet' | 'press'; x: number; y: number; z: number; w: number; d: number; h: number; phase: number; switchId?: number }[]
@@ -121,7 +124,7 @@ const PLAN: Plan[] = [
   },
   {
     kind: 'maze', title: 'El laberinto de los hámsters', weapon: 'sword', hearts: 4, hour: 22,
-    intro: 'Recoge todas las monedas antes de que se acabe el tiempo. Los hámsters muerden.',
+    intro: 'Recoge todas las monedas antes de que se acabe el tiempo. Los hámsters muerden y no paran de multiplicarse: cómete una pipa gigante, crece por encima de los setos y aplástalos a pisotones.',
     critter: { model: 'hamster', mode: 'wander', hex: 0xc98a4b },
     look: [B.SNOW, B.SNOW, B.GREEN],
   },
@@ -273,6 +276,8 @@ export function buildStage(day: number): StageDef {
     checkpoints: [],
     route: [],
     bonus: [],
+    seeds: [],
+    hedges: null,
     goal: null,
     traps: [],
     platforms: [],
@@ -530,14 +535,32 @@ export function buildStage(day: number): StageDef {
     for (let i = 0; i < n; i++) open(Math.floor(rand() * (n - 1)), Math.floor(rand() * (n - 1)), 0, 1)
     const cells = Array.from({ length: n * n - 1 }, (_, i) => i + 1).sort(() => rand() - 0.5)
     const center = (cell: number): Vec3 => [o + (cell % n) * 4 + 2.5, 8.6, o + Math.floor(cell / n) * 4 + 2.5]
-    if (kind === 'maze') for (const cell of cells.slice(0, 6)) def.coins.push(center(cell))
-    for (const cell of cells.slice(-(kind === 'hunt' ? 10 : 3) - Math.round(level * 4))) {
+    const coinCells = kind === 'maze' ? cells.slice(0, 8) : []
+    for (const cell of coinCells) def.coins.push(center(cell))
+    // Los hámsters empiezan lejos de la salida
+    const nests = kind === 'maze' ? cells.filter((cell) => (cell % n) + Math.floor(cell / n) > 3) : cells
+    for (const cell of nests.slice(-(kind === 'hunt' ? 10 : 4) - Math.round(level * 4))) {
       const [x, , z] = center(cell)
       def.critters.push({ x, y: 8, z, range: 0 })
     }
     for (let i = 0; i < n; i += 2) set(o + i * 4 + 2, 11, o, B.GLOW), set(o + i * 4 + 2, 11, o + size - 1, B.GLOW)
     def.spawn = { x: o + 2.5, y: 8, z: o + 2.5, yaw: Math.PI }
-    if (kind === 'maze') def.time = 95
+    if (kind === 'maze') {
+      def.time = 100
+      for (let i = 0; i < 8; i++) def.critters.push({ x: 0, y: 8, z: 0, range: 0, delay: Infinity })
+      // Una pipa por cuadrante lejano, mejor al fondo de un callejón sin salida
+      const exits = (cell: number) => {
+        const x = o + (cell % n) * 4 + 2
+        const z = o + Math.floor(cell / n) * 4 + 2
+        return [[2, 0], [-2, 0], [0, 2], [0, -2]].filter(([dx, dz]) => blocks[at(x + dx, 8, z + dz)] === B.AIR).length
+      }
+      for (const [qx, qz] of [[1, 0], [0, 1], [1, 1]]) {
+        const pool = cells.filter((cell) => !coinCells.includes(cell) && +(cell % n > n / 2) === qx && +(Math.floor(cell / n) > n / 2) === qz)
+        const cell = pool.find((item) => exits(item) === 1) ?? pool[0]
+        if (cell !== undefined) def.seeds.push([center(cell)[0], 8.9, center(cell)[2]])
+      }
+      def.hedges = { x0: o, z0: o, x1: o + size, z1: o + size, floor: 8, top: 11 }
+    }
   }
 
   if (kind === 'ramp' || kind === 'freeze') {

@@ -25,6 +25,10 @@ export type Sfx =
   | 'warp'
   | 'win'
   | 'lose'
+  | 'squeak'
+  | 'grow'
+  | 'shrink'
+  | 'thud'
 
 type Note = [string | 0, number]
 
@@ -96,7 +100,7 @@ export function createAudio(muted: boolean) {
   const songAt = new Map<string, number>()
   // Evita saturar el hilo de audio si un mismo efecto se dispara varias veces en el mismo frame
   const lastPlayed = new Map<Sfx, number>()
-  const THROTTLED_SFX = new Set<Sfx>(['hit', 'shoot', 'break', 'coin', 'clang', 'slam'])
+  const THROTTLED_SFX = new Set<Sfx>(['hit', 'shoot', 'break', 'coin', 'clang', 'slam', 'squeak', 'thud'])
 
   const tone = (
     out: AudioNode,
@@ -297,6 +301,17 @@ export function createAudio(muted: boolean) {
         tone(master, 'triangle', 120, 26, now, 0.75, 0.5)
         tone(master, 'sawtooth', 95, 32, now, 0.45, 0.16)
         arpeggio(['C5', 'G5', 'C6', 'E6', 'G6'], 'triangle', 0.045, 0.12)
+      }
+      else if (name === 'squeak') {
+        tone(master, 'square', 1500, 2400, now, 0.06, 0.05)
+        tone(master, 'square', 2200, 1600, now + 0.07, 0.08, 0.04)
+      } else if (name === 'grow') {
+        tone(master, 'square', 130, 640, now, 0.7, 0.1)
+        arpeggio(['C4', 'G4', 'C5', 'E5', 'G5', 'C6'], 'square', 0.08, 0.08)
+      } else if (name === 'shrink') tone(master, 'square', 640, 120, now, 0.5, 0.1)
+      else if (name === 'thud') {
+        noise(master, now, 0.14, 0.3, 160)
+        tone(master, 'triangle', 72, 38, now, 0.2, 0.32)
       }
       else if (name === 'win') arpeggio(['C5', 'E5', 'G5', 'C6', 'G5', 'C6', 'E6'], 'square', 0.11, 0.11)
       else if (name === 'lose') arpeggio(['G4', 'E4', 'C4', 'A3'], 'triangle', 0.16, 0.24)

@@ -2336,6 +2336,7 @@ export async function createFactory(opts: FactoryOptions) {
   const flying = () => stage?.def.kind === 'ships'
   // Fase de correr: se avanza solo, se cambia de carril de un toque y la cámara va detrás
   const sprinting = () => stage?.def.kind === 'run'
+  const grown = () => (stage && !stage.over && 'size' in stage.run ? stage.run.size() : 1)
   let runLane = 1
   let runTurn = 0
   let runView: number | null = null
@@ -3550,9 +3551,10 @@ export async function createFactory(opts: FactoryOptions) {
       shake = Math.max(0, shake - dt * 1.8)
       bob = Math.sin(stride * 1.9) * 0.035
       const jolt = reducedMotion ? 0 : shake * 0.3
+      const eyeY = EYE * grown()
       camera.position.set(
         pos.x + (Math.random() - 0.5) * jolt,
-        pos.y + EYE + bob + (Math.random() - 0.5) * jolt,
+        pos.y + eyeY + bob + (Math.random() - 0.5) * jolt,
         pos.z + (Math.random() - 0.5) * jolt
       )
       camera.rotation.set(pitch, yaw, 0)
@@ -3566,8 +3568,9 @@ export async function createFactory(opts: FactoryOptions) {
       } else if (view) {
         // La cámara se aleja del jugador hasta donde le dejen los bloques
         lookDir(camDir).multiplyScalar(view === 1 ? -1 : 1)
-        p.set(pos.x, pos.y + EYE + 0.15, pos.z)
-        const room = raycast(p, camDir, CAM_DIST + 0.4) ? Math.max(0.2, hit.dist - 0.4) : CAM_DIST
+        p.set(pos.x, pos.y + eyeY + 0.15, pos.z)
+        const far = CAM_DIST * grown()
+        const room = raycast(p, camDir, far + 0.4) ? Math.max(0.2, hit.dist - 0.4) : far
         camDist = room < camDist ? room : camDist + (room - camDist) * Math.min(1, dt * 6)
         camera.position.addScaledVector(camDir, camDist)
         camera.position.y += 0.15 - bob
@@ -3594,6 +3597,7 @@ export async function createFactory(opts: FactoryOptions) {
       const cycle = onGround ? stride * 0.95 : time * (inLiquid ? 5 : 0)
       const walk = (onGround || inLiquid ? Math.sin(cycle) : 1) * gait * (reducedMotion ? 0 : 1)
       avatar.position.set(pos.x, pos.y + Math.abs(Math.sin(cycle)) * gait * 0.04, pos.z)
+      avatar.scale.setScalar(grown())
       avatar.rotation.y = yaw + Math.PI
       head.rotation.x = -pitch * 0.6
       legL.rotation.x = walk * 0.75
