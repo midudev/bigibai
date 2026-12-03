@@ -29,7 +29,21 @@ const days = Array.from({ length: availableDays }, (_, i) => i + 1)
     />
     <div class="games-grid">
       {days.map((day) => (
-        <CalendarDoor day={day} active={true} caption="Jugar" />
+        <div class="door-cell">
+          <CalendarDoor day={day} active={true} caption="Jugar" />
+          {/* Oculto hasta saber en el navegador si la fase está superada. El acceso real lo valida /premios/N */}
+          {totalCoupons > 0 && (
+            <a
+              class="prize-link"
+              href={`/premios/${day}`}
+              aria-label={`Ver el premio del ${day} de diciembre`}
+              data-prize-day={day}
+              hidden
+            >
+              Ver premio
+            </a>
+          )}
+        </div>
       ))}
     </div>
     <Notice>{NOTICES.gamesAreOptional}</Notice>
@@ -49,4 +63,37 @@ const days = Array.from({ length: availableDays }, (_, i) => i + 1)
   .games-grid :global(.door-number) {
     font-size: 30px;
   }
+  .door-cell {
+    display: grid;
+    gap: 4px;
+  }
+  .prize-link {
+    justify-self: center;
+    padding: 4px 8px;
+    border-radius: var(--radius-control);
+    color: var(--text-muted);
+    font-size: 12px;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    transition: color 0.15s;
+  }
+  .prize-link:hover,
+  .prize-link:focus-visible {
+    color: var(--brand-accent);
+  }
 </style>
+<script>
+  // Las fases superadas solo se guardan en este navegador (las escribe la fábrica)
+  document.addEventListener('astro:page-load', () => {
+    let done: unknown
+    try {
+      done = JSON.parse(localStorage.getItem('fabrica:superadas') ?? '[]')
+    } catch {
+      return
+    }
+    if (!Array.isArray(done)) return
+    document.querySelectorAll<HTMLAnchorElement>('[data-prize-day]').forEach((link) => {
+      link.hidden = !done.includes(Number(link.dataset.prizeDay))
+    })
+  })
+</script>
