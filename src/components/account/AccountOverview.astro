@@ -77,7 +77,7 @@ const accountEmail = Astro.locals.user?.email
         : 'Ya no es posible registrar más códigos. Aquí puedes consultar tus participaciones y los logros conseguidos.'}
     </Notice>
   )}
-  <GamesContainer totalCoupons={totalCoupons} />
+  <GamesContainer />
   <section class="account-achievements" aria-label="Logros de tu cuenta">
     <AchievementsBox layout="shelf" isLoggedIn={true} userAchievements={userAchievements} />
   </section>

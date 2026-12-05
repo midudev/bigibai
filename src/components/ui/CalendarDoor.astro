@@ -3,122 +3,207 @@ import { CAMPAIGN } from '@/data/campaign'
 interface Props {
   day: number
   active: boolean
-  experienceEnabled?: boolean
-  caption?: string
+  today?: boolean
 }
-const { day, active, experienceEnabled = true, caption } = Astro.props
-const Tag = active ? 'a' : 'button'
+const { day, active, today = false } = Astro.props
 ---
 
-<Tag
-  href={active ? `/fabrica?puerta=${day}` : undefined}
-  type={active ? undefined : 'button'}
-  disabled={!active || undefined}
-  class:list={['advent-door', { 'is-open': active, 'is-special': day === CAMPAIGN.totalDays }]}
-  aria-label={
-    active
-      ? `Abrir la casilla del ${day} de diciembre`
-      : `Casilla ${day}, ${experienceEnabled ? `disponible el ${day} de diciembre de ${CAMPAIGN.year}` : 'experiencia finalizada'}`
-  }
->
-  <span class="door-number">{String(day).padStart(2, '0')}</span>
-  <span class="door-caption">{caption || (active ? 'Descubrir' : 'Diciembre')}</span>
-  <svg
-    class="door-mark"
-    width="15"
-    height="15"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="1.5"
-    aria-hidden="true"
-  >
-    {active ? (
-      <path d="M5 12h14m-6-6 6 6-6 6" />
-    ) : (
-      <>
-        <rect x="6" y="10" width="12" height="11" rx="2" />
-        <path d="M8 10V7a4 4 0 0 1 8 0v3" />
-      </>
-    )}
-  </svg>
-</Tag>
+<li class:list={['door', { 'is-open': active, 'is-today': today }]}>
+  {active ? (
+    <>
+      <a class="door-link" href={`/fabrica?puerta=${day}`} aria-label={`Jugar en la puerta ${day}`}>
+        <img
+          src={`/2026/chocolates/${day}.webp`}
+          alt=""
+          width="120"
+          height="200"
+          loading="lazy"
+          decoding="async"
+        />
+        <span class="door-number">{day}</span>
+        <span class="door-label">Jugar</span>
+      </a>
+      <a
+        class="door-label door-prize"
+        href={`/premios/${day}`}
+        aria-label={`Ver premio del ${day} de diciembre`}
+        data-prize-day={day}
+        hidden
+      >
+        <span><span class="door-prize-verb">Ver </span>premio</span>
+      </a>
+      {today && <span class="door-today">Hoy</span>}
+    </>
+  ) : (
+    <>
+      <span class="door-number" aria-hidden="true">{day}</span>
+      <span class="sr-only">{`Puerta ${day}, disponible el ${day} de diciembre de ${CAMPAIGN.year}`}</span>
+    </>
+  )}
+</li>
+
 <style>
-  .advent-door {
+  .door {
     position: relative;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    min-width: 0;
-    min-height: 110px;
-    aspect-ratio: 1.16;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-control);
-    background: var(--surface-raised);
-    color: var(--text-copy);
-    text-align: center;
+    aspect-ratio: 0.66;
+    border-radius: 6px;
+    container-type: inline-size;
   }
-  .advent-door:disabled {
-    cursor: default;
+  .door:not(.is-open) {
+    display: grid;
+    place-items: center;
+    border: 1.5px dashed #ffffff8c;
+    border-left: 1.5px solid #ffffff40;
+    background: #0a1a3d4d;
   }
   .door-number {
+    display: grid;
+    place-items: center;
+    width: 42cqw;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: var(--brand-accent);
+    color: var(--brand-ink);
     font-family: var(--font-display);
-    font-size: clamp(30px, 3.5vw, 46px);
+    font-size: 23cqw;
     line-height: 1;
+    box-shadow:
+      0 2px 0 var(--brand-edge),
+      0 4px 8px #00000080;
   }
-  .door-caption {
-    margin-top: 12px;
-    color: var(--text-muted);
-    font-size: 9px;
-  }
-  .door-mark {
+
+  .door-link {
     position: absolute;
-    top: 11px;
-    right: 10px;
-    color: var(--text-muted);
+    inset: 0;
+    display: grid;
+    justify-items: center;
+    align-items: center;
+    padding: 8% 8% 30px;
+    border-radius: inherit;
+    overflow: hidden;
+    background: radial-gradient(circle at 50% 38%, #ffe7ad, #d99a3a 58%, #7a430d);
+    box-shadow:
+      inset 0 8px 10px #4a2503d9,
+      inset 6px 0 8px #00000059,
+      inset 0 -2px 3px #ffffff40;
+    -webkit-tap-highlight-color: transparent;
   }
-  .is-open {
-    border-color: color-mix(in srgb, var(--brand-accent) 50%, transparent);
+  .door-link img {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    max-width: none;
+    object-fit: contain;
+    filter: drop-shadow(0 4px 4px #4a2500b3);
+    transition: scale 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+  .is-open .door-number {
+    position: absolute;
+    top: 5px;
+    left: 5px;
+    width: 26px;
+    font-size: 14px;
+    box-shadow: 0 1px 3px #00000080;
+  }
+  .door-label {
+    position: absolute;
+    inset: auto 0 0;
+    display: grid;
+    place-items: center;
+    height: 26px;
+    border-radius: 0 0 6px 6px;
+    background: #10204ae6;
+    color: var(--text-heading);
+    font-size: 12px;
+    font-weight: bold;
+    line-height: 1;
+    white-space: nowrap;
+  }
+  .door-prize {
+    background: var(--brand-accent);
+    color: var(--brand-ink);
+  }
+  .door-prize::before {
+    content: '';
+    position: absolute;
+    inset: -18px 0 0;
+  }
+  .door-link:focus-visible,
+  .door-prize:focus-visible {
+    outline: 3px solid var(--text-heading);
+    outline-offset: 2px;
+    z-index: 1;
+  }
+
+  .is-today {
+    z-index: 1;
+    box-shadow:
+      0 0 0 3px #fff6cc,
+      0 0 28px 8px #f8b132b3;
+  }
+  .is-today .door-link {
+    background: radial-gradient(circle at 50% 40%, #fffef2, #ffde7a 45%, #e88e1a 92%);
+    box-shadow: inset 0 6px 10px #6b3600b3;
+  }
+  .door-today {
+    position: absolute;
+    top: -12px;
+    right: -8px;
+    padding: 4px 9px 3px;
+    border-radius: 6px;
+    background: var(--brand-ink);
     color: var(--brand-accent);
-    transition: background 0.15s;
+    font-family: var(--font-display);
+    font-size: 14px;
+    line-height: 1.1;
+    rotate: 5deg;
+    pointer-events: none;
   }
-  .is-open:hover {
-    background: color-mix(in srgb, var(--brand-accent) 12%, var(--surface));
+
+  @container (max-width: 90px) {
+    .door-link {
+      padding: 6% 4% 28px;
+    }
+    .is-open .door-number {
+      top: 3px;
+      left: 3px;
+      width: 20px;
+      font-size: 11px;
+    }
+    .door-label {
+      font-size: 11px;
+    }
   }
-  .is-open .door-mark,
-  .is-special {
-    color: var(--brand-accent);
-  }
-  .is-special {
-    border-color: color-mix(in srgb, var(--brand-accent) 45%, transparent);
+  @container (max-width: 68px) {
+    .door-prize-verb {
+      display: none;
+    }
+    .door-prize {
+      text-transform: capitalize;
+    }
   }
   @media (max-width: 760px) {
-    .advent-door {
-      min-height: 94px;
-      aspect-ratio: 0.85;
-      border-radius: 7px;
+    .door {
+      aspect-ratio: 0.62;
     }
-    .door-number {
-      font-size: 30px;
-    }
-    .door-caption {
-      font-size: 7px;
-      margin-top: 9px;
-    }
-    .door-mark {
-      width: 11px;
-      height: 11px;
-      top: 7px;
-      right: 6px;
+    .door-today {
+      top: -10px;
+      right: -5px;
+      padding: 3px 7px 2px;
+      font-size: 12px;
     }
   }
-  @media (max-width: 370px) {
-    .advent-door {
-      min-height: 85px;
+  @media (hover: hover) {
+    .door-link:hover img {
+      scale: 1.1;
     }
-    .door-number {
-      font-size: 26px;
+    .door-prize:hover {
+      background: var(--brand-hover);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .door-link img {
+      transition: none;
     }
   }
 </style>
