@@ -1,52 +1,143 @@
 ---
+import Button from '@/components/Button.astro'
 import Surface from '@/components/ui/Surface.astro'
 import SectionHeading from '@/components/ui/SectionHeading.astro'
 import CalendarDoor from '@/components/ui/CalendarDoor.astro'
-import Notice from '@/components/ui/Notice.astro'
-import { NOTICES } from '@/data/campaign'
-import { getCampaignDay, isExperienceEnabled } from '@/utils/campaign'
-interface Props {
-  totalCoupons: number
-}
-const { totalCoupons } = Astro.props
+import { CAMPAIGN, NOTICES } from '@/data/campaign'
+import { canSeePrizes } from '@/services/prizes'
+import { getCampaignDay, getDayUnlockDate, isExperienceEnabled } from '@/utils/campaign'
+
 const { now, unlockAllDoors } = Astro.locals
 const availableDays = isExperienceEnabled(now) ? getCampaignDay(now, unlockAllDoors) : 0
-const days = Array.from({ length: availableDays }, (_, i) => i + 1)
+const lastDay = getCampaignDay(now)
+const today = now < getDayUnlockDate(lastDay + 1) ? lastDay : 0
+const days = Array.from({ length: CAMPAIGN.totalDays }, (_, i) => i + 1)
+const prizesVisible = await canSeePrizes(Astro.locals)
 ---
 
 {availableDays > 0 && (
-  <Surface as="section" padded aria-labelledby="available-games">
-    <SectionHeading
-      as="h2"
-      size="card"
-      id="available-games"
-      title="Tu próxima puerta"
-      description={
-        totalCoupons > 0
-          ? 'Elige un día y entra directamente a su puerta en la fábrica.'
-          : 'Elige un día para jugar en la fábrica. Registra al menos un calendario para ver los premios.'
-      }
-    />
-    <div class="games-grid">
-      {days.map((day) => (
-        <CalendarDoor day={day} active={true} caption="Jugar" />
-      ))}
+  <Surface
+    as="section"
+    padded
+    class="games"
+    aria-labelledby="available-games"
+    data-games
+    data-prizes={prizesVisible ? '' : undefined}
+  >
+    <div class="games-copy">
+      <SectionHeading
+        as="h2"
+        size="card"
+        id="available-games"
+        title="Tu próxima puerta"
+        description="Elige una chocolatina y entra directamente a su puerta en la fábrica."
+      />
+      <p class="games-hint">Registra al menos un calendario para ver los premios.</p>
+      <Button href={today ? `/fabrica?puerta=${today}` : '/fabrica'} size="lg">
+        {today ? 'Abrir la puerta de hoy' : 'Entrar en la fábrica'}
+      </Button>
     </div>
-    <Notice>{NOTICES.gamesAreOptional}</Notice>
+    <ol class="games-board">
+      {days.map((day) => (
+        <CalendarDoor day={day} active={day <= availableDays} today={day === today} />
+      ))}
+    </ol>
+    <p class="games-note">{NOTICES.gamesAreOptional}</p>
   </Surface>
 )}
+
+<script>
+  // Las fases superadas solo se guardan en este navegador (las escribe la fábrica)
+  const showPrizes = () => {
+    const section = document.querySelector<HTMLElement>('[data-games]')
+    if (!section) return
+    let done: unknown
+    try {
+      done = JSON.parse(localStorage.getItem('fabrica:superadas') ?? '[]')
+    } catch {
+      return
+    }
+    const visible = 'prizes' in section.dataset && Array.isArray(done) ? done : []
+    section.querySelectorAll<HTMLAnchorElement>('[data-prize-day]').forEach((link) => {
+      link.hidden = !visible.includes(Number(link.dataset.prizeDay))
+    })
+  }
+
+  document.addEventListener('astro:page-load', showPrizes)
+  window.addEventListener('pageshow', showPrizes)
+  window.addEventListener('storage', showPrizes)
+  document.addEventListener('coupon:registered', () => {
+    document.querySelector<HTMLElement>('[data-games]')?.setAttribute('data-prizes', '')
+    showPrizes()
+  })
+</script>
+
 <style>
-  .games-grid {
+  .games {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+    grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
+    gap: 22px clamp(28px, 4vw, 56px);
+  }
+  .games-copy {
+    display: grid;
+    align-self: end;
+    justify-items: start;
+    gap: 22px;
+  }
+  .games-hint {
+    color: var(--status-warning);
+    font-size: 14px;
+    line-height: 1.6;
+  }
+  .games[data-prizes] .games-hint {
+    display: none;
+  }
+  .games-note {
+    color: var(--text-muted);
+    font-size: 13px;
+    line-height: 1.6;
+  }
+  .games-board {
+    grid-area: 1 / 2 / span 2;
+    display: grid;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
     gap: 10px;
-    margin-block: 28px 24px;
+    margin: 0;
+    padding: 16px;
+    border-radius: 12px;
+    background: url('/2026/fabrica.webp') center 34% / cover;
+    box-shadow: inset 0 0 0 1px #8bbbd680;
+    list-style: none;
   }
-  .games-grid :global(.advent-door) {
-    min-height: 0;
-    aspect-ratio: 1;
+  @media (max-width: 1050px) {
+    .games {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .games-board {
+      grid-area: auto;
+    }
   }
-  .games-grid :global(.door-number) {
-    font-size: 30px;
+  @media (max-width: 760px) {
+    .games-board {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+      padding: 14px 10px;
+      background-image: url('/2026/fabrica-small.webp');
+    }
+  }
+  @media (max-width: 480px) {
+    .games {
+      margin-inline: calc(var(--page-gutter) * -1);
+      padding-inline: 12px;
+      border-inline: 0;
+      border-radius: 0;
+    }
+    .games-copy,
+    .games-note {
+      padding-inline: calc(var(--page-gutter) - 12px);
+    }
+    .games-copy :global(.ui-button) {
+      width: 100%;
+    }
   }
 </style>

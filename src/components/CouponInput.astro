@@ -246,6 +246,7 @@ const { registrationClosesAt } = CAMPAIGN
           } else if (data) {
             showMessage(data.message || '¡Cupón validado correctamente!', false)
             throwConfetti()
+            document.dispatchEvent(new Event('coupon:registered'))
 
             // Mostrar notificación de logro si se ha conseguido uno nuevo
             if (data.achievement) {
