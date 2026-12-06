@@ -1124,7 +1124,9 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
       inset -2px 0 0 var(--leaf-lo);
     transform-origin: left center;
     transform: rotateY(var(--open));
-    transition: transform 0.3s cubic-bezier(0.3, 1.4, 0.6, 1);
+    transition:
+      transform 0.3s cubic-bezier(0.3, 1.4, 0.6, 1),
+      filter 0.3s;
   }
   .door-leaf::before,
   .door-leaf::after {
@@ -1178,7 +1180,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     --leaf-lo: #ad701c;
     --knob: #fff2c4;
     --plate: #fff2c4;
-    --way: radial-gradient(circle at 70% 55%, #fff 0 18%, #ffe08a 19% 45%, #f8b132 46%);
+    --way: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 14' preserveAspectRatio='none' shape-rendering='crispEdges'%3E%3Cpath fill='%232a130a' d='M0 0h10v14H0z'/%3E%3Cpath fill='%234a2412' d='M5 0h4v14H5z'/%3E%3Cpath fill='%236b3518' d='M6 0h2v4H6zM5 4h4v7H5zM4 11h6v3H4z'/%3E%3Cpath fill='%239c5a22' d='M4 12h6v2H4z'/%3E%3Cpath fill='%23ffe08a' d='M6 0h2v1H6z'/%3E%3Cpath fill='%23c8323c' d='M5 8h4v3H5z'/%3E%3Cpath fill='%23e23448' d='M5 7h4v1H5z'/%3E%3Cpath fill='%23f8b132' d='M6 7h2v4H6zM5 5h1v1H5zM8 5h1v1H8zM6 6h2v1H6z'/%3E%3Cpath fill='%23fff2c4' d='M6 7h1v1H6z'/%3E%3Cpath fill='%23fff2c4' d='M5 2h1v1H5zM8 4h1v1H8zM4 9h1v1H4z'/%3E%3C/svg%3E") center / 100% 100% no-repeat, #2a130a;
   }
   /* La de hoy, entreabierta y con el marco parpadeando */
   .door[data-state='today'] {
@@ -1221,7 +1223,15 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
   @media (hover: hover) {
     .door[data-state='unlocked']:hover,
     .door[data-state='today']:hover {
-      --open: 56deg;
+      --open: 72deg;
+    }
+    .door[data-state='unlocked']:hover .door-leaf,
+    .door[data-state='today']:hover .door-leaf {
+      filter: brightness(0.82);
+    }
+    .door[data-state='unlocked']:hover .door-way,
+    .door[data-state='today']:hover .door-way {
+      animation: door-gift 0.5s steps(1) infinite;
     }
     .door[data-state='locked']:hover .door-leaf {
       animation: door-rattle 0.4s ease-in-out;
@@ -1235,6 +1245,11 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
   @keyframes door-portal {
     50% {
       background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 14' preserveAspectRatio='none' shape-rendering='crispEdges'%3E%3Cpath fill='%230f6f8f' d='M5 3h3v1H5zM4 4h1v1H4zM8 4h1v1H8zM3 5h1v1H3zM9 5h1v1H9zM3 6h1v1H3zM9 6h1v1H9zM3 7h1v1H3zM9 7h1v1H9zM3 8h1v1H3zM9 8h1v1H9zM3 9h1v1H3zM9 9h1v1H9zM4 10h1v1H4zM8 10h1v1H8zM5 11h3v1H5z'/%3E%3Cpath fill='%2321c7b0' d='M5 4h3v1H5zM4 5h1v1H4zM8 5h1v1H8zM4 6h1v1H4zM8 6h1v1H8zM4 7h1v1H4zM8 7h1v1H8zM4 8h1v1H4zM8 8h1v1H8zM4 9h1v1H4zM8 9h1v1H8zM5 10h3v1H5z'/%3E%3Cpath fill='%239ff5e6' d='M5 5h3v1H5zM5 6h1v1H5zM7 6h1v1H7zM5 7h1v1H5zM7 7h1v1H7zM5 8h1v1H5zM7 8h1v1H7zM5 9h3v1H5z'/%3E%3Cpath fill='%23fff' d='M6 6h1v1H6zM6 7h1v1H6zM6 8h1v1H6z'/%3E%3C/svg%3E");
+    }
+  }
+  @keyframes door-gift {
+    50% {
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 14' preserveAspectRatio='none' shape-rendering='crispEdges'%3E%3Cpath fill='%232a130a' d='M0 0h10v14H0z'/%3E%3Cpath fill='%234a2412' d='M5 0h4v14H5z'/%3E%3Cpath fill='%236b3518' d='M6 0h2v4H6zM5 4h4v7H5zM4 11h6v3H4z'/%3E%3Cpath fill='%239c5a22' d='M4 12h6v2H4z'/%3E%3Cpath fill='%23ffe08a' d='M6 0h2v1H6z'/%3E%3Cpath fill='%23c8323c' d='M5 8h4v3H5z'/%3E%3Cpath fill='%23e23448' d='M5 7h4v1H5z'/%3E%3Cpath fill='%23f8b132' d='M6 7h2v4H6zM5 5h1v1H5zM8 5h1v1H8zM6 6h2v1H6z'/%3E%3Cpath fill='%23fff2c4' d='M6 7h1v1H6z'/%3E%3Cpath fill='%23fff2c4' d='M7 2h1v1H7zM4 5h1v1H4zM8 11h1v1H8z'/%3E%3C/svg%3E");
     }
   }
   @keyframes door-rattle {
@@ -1254,6 +1269,8 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     }
     .door[data-state='today'],
     .door[data-state='opened'] .door-way,
+    .door[data-state='unlocked']:hover .door-way,
+    .door[data-state='today']:hover .door-way,
     .door[data-state='locked']:hover .door-leaf {
       animation: none;
     }
