@@ -4,6 +4,7 @@ import {
 } from 'three'
 import type { BufferGeometry, Material, Scene } from 'three'
 import { BOSSES, createBoss, type BossState, type Target } from './bosses'
+import { createBoxing } from './boxing'
 import { createRunner } from './runner'
 import { createShmup } from './shmup'
 import { DAMAGE } from './stats'
@@ -38,6 +39,10 @@ export type StageSound =
   | 'grow'
   | 'shrink'
   | 'thud'
+  | 'bell'
+  | 'punch'
+  | 'cheer'
+  | 'lights'
 
 export interface StageCtx {
   scene: Scene
@@ -65,6 +70,10 @@ export interface StageCtx {
   strike: (power: number) => number
   win: (stars: number) => void
   lose: () => void
+  // Combate final del guante: se va la luz (false) y se enciende el estadio (true)
+  ring: (lit: boolean) => void
+  // Texto grande en el centro de la pantalla
+  call: (text: string) => void
 }
 
 const flat = { jitter: 0 }
@@ -1883,7 +1892,7 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
   const finish = () => {
     if (ended) return
     ended = true
-    const lost = def.hearts - ctx.hearts()
+    const lost = def.hearts - ctx.hearts() + lostEarlier
     const extra = def.bonus.length ? !bonusLeft.some(Boolean) : def.time ? timeLeft >= def.time * 0.35 : lost === 0
     ctx.win(1 + (lost <= def.bite ? 1 : 0) + (extra ? 1 : 0))
   }
@@ -2312,7 +2321,8 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
         boss.dying = 0
         bossMesh.visible = false
         if (rayMesh) rayMesh.count = 0
-        finish()
+        if (def.boss === 'glove') startRing(false)
+        else finish()
       }
       return
     }
@@ -2336,9 +2346,44 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
   ctx.hud({ coins: coins ? [0, def.coins.length] : null, time: def.time || null, bonus: bonus ? [0, def.bonus.length] : null })
   ctx.liquid(def.rise ? level : null)
 
+  // El guante tiene revancha: combate de boxeo en el estadio
+  let fight: ReturnType<typeof createBoxing> | null = null
+  let lostEarlier = 0
+  const startRing = (retry: boolean) => {
+    fight = createBoxing({
+      ctx, def, pop, finish, retry,
+      clear: () => {
+        clearHazards()
+        for (const d of debris) d.life = 0
+        for (const f of bossFx) f.life = 0
+        if (debrisMesh) debrisMesh.count = 0
+        if (fxMesh) fxMesh.count = 0
+        if (rayMesh) rayMesh.count = 0
+        if (bossMesh) bossMesh.visible = false
+        if (giftMesh) giftMesh.visible = false
+        gift.on = false
+        targets.length = 0
+      },
+      bell: () => {
+        lostEarlier += def.hearts - ctx.hearts()
+        while (ctx.heal());
+      },
+    })
+  }
+  if (def.ring && def.boss === 'glove') {
+    def.intro = 'Revancha en el ring: esquiva, cúbrete y pega donde no tenga los guantes.'
+    startRing(true)
+  }
+
   return {
     update(dt: number) {
       time += dt
+      if (fight) {
+        fight.update(dt)
+        updateNumbers(dt)
+        updateBossFx(dt)
+        return
+      }
       if (ended) {
         updateNumbers(dt)
         updateBossFx(dt)
@@ -2469,10 +2514,13 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
         giant,
         level,
         traps: def.traps,
+        ring: fight?.peek() ?? null,
       }
     },
     // Devuelve si ha habido ataque, para animar el arma
+    ring: () => fight?.ring() ?? null,
     attack(eye: Vector3, dir: Vector3) {
+      if (fight) return !ended && fight.punch()
       if (cooldown > 0 || ended) return false
       if (giant > 0) {
         cooldown = 0.55
@@ -2497,6 +2545,7 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
     },
     // Ataque especial con recarga: bola gigante o giro de espada alrededor
     special(eye: Vector3, dir: Vector3) {
+      if (fight) return !ended && fight.hook()
       if (special > 0 || ended) return false
       special = 2.5
       if (giant > 0) return pound(GIANT.pound + 2)
@@ -2518,6 +2567,7 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
       return true
     },
     dispose() {
+      fight?.dispose()
       for (const mesh of meshes) {
         ctx.scene.remove(mesh)
         if (mesh instanceof InstancedMesh) mesh.dispose()

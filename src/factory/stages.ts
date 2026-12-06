@@ -95,6 +95,8 @@ export interface StageDef {
   hour: number
   // Caja delimitadora de los bloques no vacíos (null si el escenario está vacío, p. ej. naves)
   bounds: [number, number, number, number, number, number] | null
+  // Reintento del guante tras llegar al combate de boxeo: empieza en el ring
+  ring?: boolean
 }
 
 interface Plan {

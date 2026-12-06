@@ -50,6 +50,8 @@ interface PeerVisual {
 const EMOTE_DURATION = 2.6
 const MAX_PEERS = 32
 const LABEL_DIST_SQ = 36 * 36
+// Con la cámara dentro de otro jugador se ve el interior de su cabeza: mejor no pintarlo
+const INSIDE_SQ = 0.6 * 0.6
 
 function shortestAngle(from: number, to: number): number {
   let diff = (to - from + Math.PI) % (Math.PI * 2)
@@ -247,6 +249,13 @@ export function createPeersRenderer(opts: {
     }
   }
 
+  const occupied = (x: number, y: number, z: number, r: number) => {
+    for (const peer of latestPeers.values()) {
+      if (!peer.inStage && Math.abs(peer.y - y) < 2 && (peer.x - x) ** 2 + (peer.z - z) ** 2 < r * r) return true
+    }
+    return false
+  }
+
   const triggerEmote = (id: number, emote: EmoteId) => {
     const visual = visuals.get(id)
     if (!visual) return
@@ -361,6 +370,17 @@ export function createPeersRenderer(opts: {
         if (visual.emoteTimer <= 0) visual.emote = null
       }
 
+      if (
+        camPos &&
+        camPos.y > visual.y - 0.3 &&
+        camPos.y < visual.y + 2.1 &&
+        (visual.x - camPos.x) ** 2 + (visual.z - camPos.z) ** 2 < INSIDE_SQ
+      ) {
+        visual.labelSprite.visible = false
+        visual.emoteSprite.visible = false
+        continue
+      }
+
       const wy = visual.y + extraY
       rootPos.set(visual.x, wy, visual.z)
       rootQ.setFromAxisAngle(up, visual.yaw + Math.PI + extraYaw)
@@ -426,6 +446,7 @@ export function createPeersRenderer(opts: {
   return {
     group,
     syncPeers,
+    occupied,
     triggerEmote,
     update,
     dispose,

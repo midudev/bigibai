@@ -29,6 +29,13 @@ export type Sfx =
   | 'grow'
   | 'shrink'
   | 'thud'
+  | 'bell'
+  | 'punch'
+  | 'cheer'
+  | 'blackout'
+  | 'lights'
+  | 'craft'
+  | 'latch'
 
 type Note = [string | 0, number]
 
@@ -136,6 +143,26 @@ export function createAudio(muted: boolean) {
     source.start(at, Math.random() * 0.5, length + 0.02)
   }
 
+  // Rugido del público: ruido en tres bandas que sube y se apaga
+  const crowd = (at: number, length: number, volume: number) => {
+    for (const [cutoff, share] of [[520, 1], [1150, 0.75], [2400, 0.4]]) {
+      const source = ctx!.createBufferSource()
+      const filter = ctx!.createBiquadFilter()
+      const gain = ctx!.createGain()
+      source.buffer = noiseBuffer
+      source.loop = true
+      filter.type = 'bandpass'
+      filter.frequency.value = cutoff
+      filter.Q.value = 0.8
+      gain.gain.setValueAtTime(0.0001, at)
+      gain.gain.exponentialRampToValueAtTime(volume * share, at + 0.3)
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + length)
+      source.connect(filter).connect(gain).connect(master)
+      source.start(at, Math.random() * 0.5)
+      source.stop(at + length + 0.05)
+    }
+  }
+
   const arpeggio = (notes: string[], type: OscillatorType, gap: number, volume: number) => {
     const now = ctx!.currentTime
     notes.forEach((name, i) => tone(master, type, freq(name), freq(name), now + i * gap, gap * 2.2, volume))
@@ -211,6 +238,11 @@ export function createAudio(muted: boolean) {
       quiet = false
       // Fases y jefes empiezan su canción desde el principio; la fábrica sigue por donde iba
       if (next !== 'hub') for (const url of SONGS[next]) songAt.delete(songUrl(url))
+      syncSong()
+    },
+    // Silencio hasta el siguiente setTrack
+    hush() {
+      quiet = true
       syncSong()
     },
     // Calla la música de la fase y toca la fanfarria; el siguiente setTrack la retoma
@@ -312,6 +344,39 @@ export function createAudio(muted: boolean) {
       else if (name === 'thud') {
         noise(master, now, 0.14, 0.3, 160)
         tone(master, 'triangle', 72, 38, now, 0.2, 0.32)
+      }
+      else if (name === 'latch') {
+        noise(master, now, 0.07, 0.28, 900)
+        tone(master, 'square', 180, 120, now, 0.06, 0.1)
+        tone(master, 'triangle', 320, 240, now + 0.05, 0.08, 0.08)
+      }
+      else if (name === 'craft') {
+        noise(master, now, 0.05, 0.24, 2600, 'bandpass')
+        noise(master, now + 0.1, 0.05, 0.24, 2600, 'bandpass')
+        tone(master, 'square', freq('E6'), freq('E6'), now + 0.2, 0.08, 0.07)
+        tone(master, 'square', freq('B6'), freq('B6'), now + 0.27, 0.16, 0.07)
+      }
+      else if (name === 'bell') {
+        for (const at of [now, now + 0.32]) {
+          tone(master, 'sine', 1180, 1180, at, 1.3, 0.24)
+          tone(master, 'sine', 3257, 3257, at, 0.55, 0.06)
+          tone(master, 'triangle', 590, 590, at, 0.9, 0.08)
+          noise(master, at, 0.03, 0.15, 5000, 'highpass')
+        }
+      } else if (name === 'punch') {
+        noise(master, now, 0.1, 0.5, 700)
+        noise(master, now, 0.04, 0.2, 3000, 'bandpass')
+        tone(master, 'triangle', 150, 50, now, 0.14, 0.45)
+      } else if (name === 'cheer') crowd(now, 2.8, 0.55)
+      else if (name === 'blackout') {
+        noise(master, now, 0.2, 0.55, 260)
+        tone(master, 'square', 900, 900, now, 0.02, 0.06)
+        tone(master, 'sawtooth', 120, 30, now, 0.6, 0.12)
+        crowd(now + 0.5, 1.8, 0.14)
+      } else if (name === 'lights') {
+        noise(master, now, 0.28, 0.6, 180)
+        tone(master, 'triangle', 70, 40, now, 0.3, 0.45)
+        tone(master, 'square', 2400, 2000, now, 0.03, 0.05)
       }
       else if (name === 'win') arpeggio(['C5', 'E5', 'G5', 'C6', 'G5', 'C6', 'E6'], 'square', 0.11, 0.11)
       else if (name === 'lose') arpeggio(['G4', 'E4', 'C4', 'A3'], 'triangle', 0.16, 0.24)

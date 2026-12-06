@@ -47,11 +47,16 @@ import type { Object3D } from 'three'
 import { B, BELT, BLOCKS, D, G, H, LOOT, W, at, beltPoint, buildProps, buildSkin, generate, type DoorSlot } from './world'
 import { buildLeaf, buildPorches, paintBadges, twinklePhases } from './doors'
 import { buildDecor } from './decor'
+import { RECIPES, layout, needsTable } from './crafting'
+import { DOOR_T, buildBench, buildDoorPanel, doorIcon, paintBenchFace } from './furniture'
+import { createInventory, type Slot } from './inventory'
+import { buildBreakfast, buildJudge } from './breakfast'
 import { buildCounterStreamer, buildGalletin, buildSanta, buildSouthStreamer, buildYeti, buildZuloStreamer, galletinAt, type GalletinPose } from './eggs'
 import { Voxels, mulberry32, unpackGeometry } from './voxels'
 import { DAMAGE, SPEED_STEP, STRENGTH_STEP, shieldTime, type PlayerStats } from './stats'
 import type { StageDef, StageKind, Weapon } from './stages'
 import type { Models, StageCtx, StageHud, StageRuntime, StageSound } from './actors'
+import type { RingView } from './boxing'
 import { createPeersRenderer } from './peers'
 import { figureAnchor, loadFigure } from './figures'
 import { wait, yieldToMain } from './tasks'
@@ -81,7 +86,7 @@ import type { EmoteId, LocalPose, RemotePeer } from './multiplayer'
 const FIELD = { x: 48, y: 20, z: 48, hx: 9.5, hz: 15 }
 
 export type DoorState = 'locked' | 'unlocked' | 'today' | 'opened' | 'done'
-export type SecretId = 'plane' | 'vat' | 'ibai' | 'crown' | 'dragon' | 'disco' | 'galletin' | 'yeti' | 'zulo' | 'cuarto' | 'contador'
+export type SecretId = 'plane' | 'vat' | 'ibai' | 'crown' | 'dragon' | 'disco' | 'galletin' | 'yeti' | 'zulo' | 'cuarto' | 'contador' | 'isle' | 'brunch'
 export type SoundName =
   | StageSound
   | 'break'
@@ -91,12 +96,23 @@ export type SoundName =
   | 'gift'
   | 'splash'
   | 'hurt'
+  | 'latch'
 export type { StageHud, StageKind, Weapon }
-export interface HotbarItem {
+export interface ItemView {
   type: number
   count: number
   icon: string
   name: string
+}
+export interface InventoryView {
+  // 0-8 barra, 9-35 mochila
+  slots: (ItemView | null)[]
+  // Rejilla de 3 x 3 por filas; con la de 2 x 2 solo cuentan las cuatro de arriba a la izquierda
+  grid: (ItemView | null)[]
+  size: number
+  cursor: ItemView | null
+  output: ItemView | null
+  selected: number
 }
 export type StageEvent =
   | { type: 'warp'; day: number }
@@ -108,6 +124,8 @@ export type StageEvent =
   | { type: 'win'; day: number; stars: number }
   | { type: 'special' }
   | { type: 'exit' }
+  | { type: 'ring'; lit: boolean }
+  | { type: 'call'; text: string }
 
 export interface FactoryOptions {
   stage: HTMLElement
@@ -128,7 +146,9 @@ export interface FactoryOptions {
   onRelic: (index: number) => void
   onDoor: (day: number, state: DoorState) => void
   onSecret: (id: SecretId) => void
-  onInventory: (items: HotbarItem[], selected: number) => void
+  onInventory: (view: InventoryView) => void
+  // Pide abrir la pantalla de inventario (rejilla de 2) o la de la mesa de trabajo (rejilla de 3)
+  onCrafting?: (size: 2 | 3) => void
   onCoins: (count: number, total: number, picked: boolean) => void
   onLock: (locked: boolean) => void
   onSound: (name: SoundName) => void
@@ -265,7 +285,7 @@ const ICON_FACES = [
   { shade: 0.8, m: [1, -0.5, 0, 1, 16, 16] },
 ]
 
-function blockIcon(atlas: HTMLCanvasElement, type: number) {
+function blockIcon(atlas: HTMLCanvasElement, type: number, paint?: (ctx: CanvasRenderingContext2D, face: number) => void) {
   const tile = TILE_OF[type] ?? TILE.PLATE
   const face = document.createElement('canvas')
   face.width = face.height = 16
@@ -274,16 +294,17 @@ function blockIcon(atlas: HTMLCanvasElement, type: number) {
   canvas.width = canvas.height = 64
   const ctx = canvas.getContext('2d')!
   ctx.imageSmoothingEnabled = false
-  const color = new Color(BLOCKS[type].color)
-  for (const { shade, m } of ICON_FACES) {
+  const color = new Color(paint ? 0xffffff : BLOCKS[type].color)
+  ICON_FACES.forEach(({ shade, m }, i) => {
     fctx.globalCompositeOperation = 'source-over'
-    fctx.drawImage(atlas, (tile % 4) * 16, Math.floor(tile / 4) * 16, 16, 16, 0, 0, 16, 16)
+    if (paint) paint(fctx, i)
+    else fctx.drawImage(atlas, (tile % 4) * 16, Math.floor(tile / 4) * 16, 16, 16, 0, 0, 16, 16)
     fctx.globalCompositeOperation = 'multiply'
     fctx.fillStyle = `#${color.clone().multiplyScalar(shade).getHexString()}`
     fctx.fillRect(0, 0, 16, 16)
     ctx.setTransform(m[0] * 2, m[1] * 2, m[2] * 2, m[3] * 2, m[4] * 2, m[5] * 2)
     ctx.drawImage(face, 0, 0)
-  }
+  })
   return canvas.toDataURL()
 }
 
@@ -338,10 +359,15 @@ function badgeAtlas(states: Record<number, string>) {
 interface Save {
   v: number
   p: number[]
+  // Partidas de antes del inventario por casillas: un montón por bloque y sel era el bloque
   inv?: [number, number][]
+  slots?: ([number, number] | 0)[]
+  grid?: ([number, number] | 0)[]
   sel: number
   coins: number[]
   edits: number[]
+  // Puertas del jugador: celda de abajo, orientación y bisagra
+  doors?: number[]
 }
 
 function readSave(): Save | null {
@@ -712,6 +738,46 @@ export async function createFactory(opts: FactoryOptions) {
       hubBlocks[index] = type
       edits.set(index, type)
     }
+  }
+  // Puertas y mesas del jugador: sus celdas van en edits y cada puerta guarda aparte hacia dónde mira
+  const UP_CELL = 1 << 14
+  const FACING = [[0, -1], [1, 0], [0, 1], [-1, 0]] as const
+  const isDoor = (t: number) => t === B.DOOR || t === B.DOOR_OPEN
+  const MAX_DOORS = 96
+  const MAX_BENCHES = 48
+  const playerDoors = new Map<number, { facing: number; hinge: number }>()
+  const benches = new Set<number>()
+  const savedDoors = Array.isArray(save?.doors) ? save.doors : []
+  for (let i = 0; i + 2 < savedDoors.length; i += 3) {
+    const [index, facing, hinge] = savedDoors.slice(i, i + 3)
+    if (isDoor(hubBlocks[index]) && isDoor(hubBlocks[index + UP_CELL]) && FACING[facing]) {
+      playerDoors.set(index, { facing, hinge: hinge ? 1 : 0 })
+    }
+  }
+  for (const [index, type] of edits) {
+    if (type === B.BENCH) benches.add(index)
+    else if (isDoor(type) && !playerDoors.has(index) && !playerDoors.has(index - UP_CELL)) {
+      hubBlocks[index] = B.AIR
+      if (original[index] === B.AIR) edits.delete(index)
+      else edits.set(index, B.AIR)
+    }
+  }
+  const doorLower = (index: number) =>
+    playerDoors.has(index) ? index : playerDoors.has(index - UP_CELL) ? index - UP_CELL : -1
+  // Cerrada, la hoja va pegada a la cara de quien la puso; abierta, al lado de la bisagra
+  const doorSide = (index: number) => {
+    const { facing, hinge } = playerDoors.get(index)!
+    const [fx, fz] = FACING[facing]
+    const sx = hinge ? -fz : fz
+    const sz = hinge ? fx : -fx
+    const open = hubBlocks[index] === B.DOOR_OPEN
+    return { fx, fz, sx, sz, open, dx: open ? sx : -fx, dz: open ? sz : -fz }
+  }
+  const doorBox = (index: number) => {
+    const { dx, dz } = doorSide(index)
+    const x = index & 127
+    const z = (index >> 7) & 127
+    return [dx > 0 ? x + 1 - DOOR_T : x, dx < 0 ? x + DOOR_T : x + 1, dz > 0 ? z + 1 - DOOR_T : z, dz < 0 ? z + DOOR_T : z + 1]
   }
   // Rejilla activa: la fábrica o la fase que hay detrás de una puerta
   let blocks = hubBlocks
@@ -1876,6 +1942,7 @@ export async function createFactory(opts: FactoryOptions) {
         syncPeers() {},
         triggerEmote() {},
         update() {},
+        occupied: () => false,
         dispose() {},
       }
   if (skin) scene.add(peers.group)
@@ -1899,6 +1966,13 @@ export async function createFactory(opts: FactoryOptions) {
     { id: 'cuarto', group: makeStreamer(eggGeos[4], SPOT.cuarto), spot: SPOT.cuarto, burstRgb: [0.22, 0.84, 0.49] },
     { id: 'contador', group: makeStreamer(eggGeos[5], SPOT.contador), spot: SPOT.contador, burstRgb: [0.95, 0.32, 0.24] },
   ]
+  // Mundial de Desayunos: Ibai hace de jurado en su isla y levanta un 10 a quien llega
+  const judge = castShadow(moving(new Group()))
+  judge.add(castShadow(new Mesh(buildJudge(), matProp)))
+  judge.position.set(SPOT.judge[0], SPOT.judge[1], SPOT.judge[2])
+  const breakfast = new Mesh(buildBreakfast(), matProp)
+  breakfast.position.set(SPOT.table[0], SPOT.table[1], SPOT.table[2])
+  castShadow(fixed(breakfast))
   // Papá Noel junto a la próxima puerta en abrirse, con bocadillo 3D de cuenta atrás
   const santa = castShadow(moving(new Group()))
   const santaBody = castShadow(new Mesh(eggGeos[2], matProp))
@@ -2108,7 +2182,14 @@ export async function createFactory(opts: FactoryOptions) {
     return y
   }
 
-  const hubObjects: Object3D[] = [doorBatch, porches, decor, bulbs, portals, beacon, numbers, propBatch, figures, galletin, yeti, ...streamers.map((s) => s.group), santa, peers.group]
+  const doorModels = castShadow(fixed(new InstancedMesh(buildDoorPanel(), matProp, MAX_DOORS)))
+  const benchModels = castShadow(fixed(new InstancedMesh(buildBench(), matProp, MAX_BENCHES)))
+  for (const mesh of [doorModels, benchModels]) {
+    mesh.count = 0
+    mesh.frustumCulled = false
+    disposables.push(mesh.geometry)
+  }
+  const hubObjects: Object3D[] = [doorModels, benchModels, doorBatch, porches, decor, bulbs, portals, beacon, numbers, propBatch, figures, galletin, yeti, judge, breakfast, ...streamers.map((s) => s.group), santa, peers.group]
 
   // Sombras de contacto: un disco pixelado bajo cada personaje, todos en una sola malla
   const BLOBS = 96
@@ -2305,29 +2386,73 @@ export async function createFactory(opts: FactoryOptions) {
     pitch = save.p[4]
   }
 
-  const inventory = new Map<number, number>(save?.inv ?? [[B.CHOC, 12], [B.CREAM, 6], [B.BOUNCE, 2]])
-  for (const type of [...inventory.keys()]) {
-    if (!BLOCKS[type] || BLOCKS[type].fixed || !(inventory.get(type)! > 0)) inventory.delete(type)
-  }
-  let selected = save && inventory.has(save.sel) ? save.sel : (inventory.keys().next().value ?? 0)
+  const inv = createInventory((type) => !!BLOCKS[type] && !BLOCKS[type].fixed && type !== B.DOOR_OPEN)
+  if (save?.slots) inv.load({ slots: save.slots, grid: save.grid, sel: save.sel })
+  else inv.load(null, save?.inv ?? [[B.CHOC, 12], [B.CREAM, 6], [B.BOUNCE, 2]], save?.sel)
   const icons = new Map<number, string>()
   const iconOf = (type: number) => {
-    if (!icons.has(type)) icons.set(type, blockIcon(blockCanvas, type))
+    if (!icons.has(type)) icons.set(
+        type,
+        type === B.DOOR ? doorIcon() : blockIcon(blockCanvas, type, type === B.BENCH ? paintBenchFace : undefined)
+      )
     return icons.get(type)!
   }
+  const itemView = (item: Slot): ItemView | null =>
+    item ? { type: item.type, count: item.count, name: BLOCKS[item.type].name, icon: iconOf(item.type) } : null
   const emitInventory = () => {
-    if (!inventory.has(selected)) selected = inventory.keys().next().value ?? 0
-    opts.onInventory(
-      [...inventory].map(([type, count]) => ({
-        type,
-        count,
-        name: BLOCKS[type].name,
-        icon: iconOf(type),
-      })),
-      selected
-    )
+    const view = inv.view()
+    opts.onInventory({
+      ...view,
+      slots: view.slots.map(itemView),
+      grid: view.grid.map(itemView),
+      cursor: itemView(view.cursor),
+      output: itemView(view.output),
+    })
   }
-  const give = (type: number, amount = 1) => inventory.set(type, (inventory.get(type) ?? 0) + amount)
+  const give = (type: number, amount = 1) => {
+    if (inv.add(type, amount)) opts.onStage({ type: 'say', text: 'Inventario lleno' })
+  }
+  const changeInventory = (change: () => unknown) => {
+    change()
+    dirty = true
+    setHand()
+    emitInventory()
+  }
+  const selectSlot = (slot: number) => changeInventory(() => (inv.selected = slot))
+  const openCrafting = (size: 2 | 3) => {
+    if (stage || preview) return
+    inv.open(size)
+    emitInventory()
+    opts.onCrafting?.(size)
+  }
+  const furnitureMatrix = new Matrix4()
+  const furnitureTurn = new Quaternion()
+  const furnitureAt = new Vector3()
+  const furnitureScale = new Vector3(1, 1, 1)
+  const syncFurniture = () => {
+    let n = 0
+    for (const index of playerDoors.keys()) {
+      const { fx, fz, sx, sz, open, dx, dz } = doorSide(index)
+      const off = 0.5 - DOOR_T / 2
+      // El pomo va hacia el canto libre: lejos de la bisagra si está cerrada y hacia delante si está abierta
+      const hx = open ? fx : -sx
+      const hz = open ? fz : -sz
+      furnitureTurn.setFromAxisAngle(UP, Math.atan2(-hz, hx))
+      furnitureAt.set((index & 127) + 0.5 + dx * off, index >> 14, ((index >> 7) & 127) + 0.5 + dz * off)
+      doorModels.setMatrixAt(n++, furnitureMatrix.compose(furnitureAt, furnitureTurn, furnitureScale))
+    }
+    doorModels.count = n
+    doorModels.instanceMatrix.needsUpdate = true
+    n = 0
+    furnitureTurn.identity()
+    for (const index of benches) {
+      furnitureAt.set(index & 127, index >> 14, (index >> 7) & 127)
+      benchModels.setMatrixAt(n++, furnitureMatrix.compose(furnitureAt, furnitureTurn, furnitureScale))
+    }
+    benchModels.count = n
+    benchModels.instanceMatrix.needsUpdate = true
+    shadowDirty = true
+  }
 
   // Fase en curso
   let warp = 0
@@ -2351,7 +2476,15 @@ export async function createFactory(opts: FactoryOptions) {
     for (let iy = Math.floor(y); iy <= Math.floor(y + TALL - 0.01); iy++) {
       for (let iz = Math.floor(z - HALF); iz <= Math.floor(z + HALF); iz++) {
         for (let ix = Math.floor(x - HALF); ix <= Math.floor(x + HALF); ix++) {
-          if (isSolid(get(ix, iy, iz))) return true
+          const t = get(ix, iy, iz)
+          if (isDoor(t) && blocks === hubBlocks) {
+            const lower = doorLower(at(ix, iy, iz))
+            if (lower < 0) return true
+            const [x0, x1, z0, z1] = doorBox(lower)
+            if (x + HALF > x0 && x - HALF < x1 && z + HALF > z0 && z - HALF < z1) return true
+            continue
+          }
+          if (isSolid(t)) return true
         }
       }
     }
@@ -2377,11 +2510,28 @@ export async function createFactory(opts: FactoryOptions) {
     while (hits(x, y, z) && y < H) y++
     return [x, y, z] as const
   }
+  // Si delante ya hay otro jugador o Papá Noel, aparece a un lado mirando a la puerta
+  const SIDE_SPOTS = [[1.2, 0], [-1.2, 0], [1.2, 1.2], [-1.2, 1.2], [0, 1.2], [2.4, 0], [-2.4, 0], [2.4, 1.2], [-2.4, 1.2]] as const
+  const taken = (x: number, y: number, z: number) =>
+    peers.occupied(x, y, z, 1) ||
+    (Math.abs(santaBase.y - y) < 2 && (santaBase.x - x) ** 2 + (santaBase.z - z) ** 2 < 1.44)
   const faceDoor = (slot: DoorSlot) => {
-    const [x, y, z] = doorOut(slot)
+    const [x0, y, z0] = doorOut(slot)
+    let x = x0
+    let z = z0
+    if (taken(x, y, z)) {
+      for (const [along, out] of SIDE_SPOTS) {
+        const sx = x0 - slot.nz * along + slot.nx * out
+        const sz = z0 + slot.nx * along + slot.nz * out
+        if (hits(sx, y, sz) || !isSolid(get(Math.floor(sx), y - 1, Math.floor(sz))) || taken(sx, y, sz)) continue
+        x = sx
+        z = sz
+        break
+      }
+    }
     pos.set(x, y, z)
     vel.set(0, 0, 0)
-    yaw = slot.angle
+    yaw = Math.atan2(x - slot.cx, z - slot.cz)
     pitch = 0
   }
   const respawn = () => {
@@ -2416,8 +2566,8 @@ export async function createFactory(opts: FactoryOptions) {
     const data: Save = {
       v: SAVE_VERSION,
       p: spot.map((n) => Math.round(n * 100) / 100),
-      inv: [...inventory],
-      sel: selected,
+      ...inv.save(),
+      doors: [...playerDoors].flatMap(([index, door]) => [index, door.facing, door.hinge]),
       coins: coinTaken.flatMap((taken, i) => (taken ? [i] : [])),
       edits: flat,
     }
@@ -2564,9 +2714,9 @@ export async function createFactory(opts: FactoryOptions) {
     const weapon = stage?.def.weapon
     const models = stageBundle?.models
     hand.geometry = weapon === 'sword' && models ? models.sword : weapon === 'snow' && models ? models.blaster : handCubeGeo
-    const holding = weapon !== 'ship' && (!!weapon || inventory.has(selected))
+    const holding = weapon !== 'ship' && (!!weapon || !!inv.held())
     hand.visible = holding && !view
-    matHand.color.set(weapon ? 0xffffff : (BLOCKS[selected]?.color ?? 0xffffff))
+    matHand.color.set(weapon ? 0xffffff : (BLOCKS[inv.held()?.type ?? 0]?.color ?? 0xffffff))
     held.geometry = hand.geometry
     held.visible = holding
     matHeld.color.copy(matHand.color)
@@ -2613,6 +2763,8 @@ export async function createFactory(opts: FactoryOptions) {
     emitHud({ hearts: Math.max(0, stage.hud.hearts - (force ? 1 : stage.def.bite)) })
     if (stage.hud.hearts <= 0) loseStage()
   }
+  let ringDay = 0
+  let ringShown = false
   const stageCtx: StageCtx = {
     scene,
     mat: matProp,
@@ -2643,12 +2795,18 @@ export async function createFactory(opts: FactoryOptions) {
     win: (stars) => {
       if (!stage || stage.over) return
       stage.over = true
+      ringDay = 0
       opts.onStage({ type: 'win', day: stage.def.day, stars })
     },
     lose: loseStage,
+    ring: (lit) => {
+      if (!lit && stage) ringDay = stage.def.day
+      opts.onStage({ type: 'ring', lit })
+    },
+    call: (text) => opts.onStage({ type: 'call', text }),
   }
   let stageLoadGen = 0
-  const enterStage = async (day: number) => {
+  const enterStage = async (day: number, ring = false) => {
     const gen = ++stageLoadGen
     const bundle = stageBundle ?? (await loadStageBundle())
     if (disposed || gen !== stageLoadGen) return
@@ -2690,6 +2848,8 @@ export async function createFactory(opts: FactoryOptions) {
     runLane = 1
     runTurn = 0
     runCamera(run)
+    ringShown = false
+    if (ring) def.ring = true
     stage = {
       def,
       run: null as unknown as StageRuntime,
@@ -2710,6 +2870,8 @@ export async function createFactory(opts: FactoryOptions) {
     const slot = slots[byDay.get(stage.def.day)!]
     stage.run.dispose()
     stage = null
+    ringDay = 0
+    ringShown = false
     // Libera solo los chunks de la fase; los de la fábrica siguen listos en caché
     for (let ci = 0; ci < stageChunks.length; ci++) {
       const old = stageChunks[ci]
@@ -2753,6 +2915,35 @@ export async function createFactory(opts: FactoryOptions) {
     setHand()
     emitInventory()
     opts.onStage({ type: 'exit' })
+  }
+
+  // Combate de boxeo del guante: cámara, controles y luz los lleva la fase
+  const RING_SUN = new Color(1.12, 1.05, 0.94)
+  const RING_SKY = new Color(0.22, 0.22, 0.32)
+  const RING_DIR = new Vector3(0.3, 0.85, 1).normalize()
+  const ringOf = () => (stage && 'ring' in stage.run ? stage.run.ring() : null)
+  const showRing = () => {
+    ringShown = true
+    stageTerrain.visible = false
+    stageGlows.visible = false
+    snow.visible = false
+    fog.near = 90
+    fog.far = 240
+    hand.visible = false
+    held.visible = false
+    yaw = 0
+    pitch = 0.1
+    shadowDirty = true
+  }
+  const lightRing = (v: RingView) => {
+    light.uSun.value.copy(RING_SUN).multiplyScalar(v.sun)
+    light.uSky.value.copy(RING_SKY).multiplyScalar(0.12 + v.sky * 0.88)
+    light.uGround.value.copy(light.uSky.value).multiplyScalar(0.6)
+    lamp.value.setScalar(0)
+    if (sunDir.equals(RING_DIR)) return
+    sunDir.copy(RING_DIR)
+    light.uSunDir.value.copy(RING_DIR)
+    shadowDirty = true
   }
 
   // Secretos
@@ -2811,6 +3002,109 @@ export async function createFactory(opts: FactoryOptions) {
   // Acción en la dirección dada: atacar en una fase; en la fábrica, puerta, secreto, picar o poner
   const eye = new Vector3()
   const dir = new Vector3()
+  const fullBlock = (x: number, y: number, z: number) => {
+    const t = get(x, y, z)
+    return isSolid(t) && !isDoor(t)
+  }
+  // Bisagra como en Minecraft: hacia el lado con más pared; junto a otra puerta, la contraria para hacer una doble
+  const hingeFor = (x: number, y: number, z: number, facing: number, click: Vector3 | null) => {
+    const [fx, fz] = FACING[facing]
+    const [lx, lz] = [fz, -fx]
+    const walls =
+      -Number(fullBlock(x + lx, y, z + lz)) - Number(fullBlock(x + lx, y + 1, z + lz)) +
+      Number(fullBlock(x - lx, y, z - lz)) + Number(fullBlock(x - lx, y + 1, z - lz))
+    const left = playerDoors.has(at(x + lx, y, z + lz))
+    const right = playerDoors.has(at(x - lx, y, z - lz))
+    if ((left && !right) || walls > 0) return 1
+    if ((right && !left) || walls < 0) return 0
+    if (!click) return 0
+    const cx = click.x - x
+    const cz = click.z - z
+    return (fx >= 0 || cz >= 0.5) && (fx <= 0 || cz <= 0.5) && (fz >= 0 || cx <= 0.5) && (fz <= 0 || cx >= 0.5) ? 0 : 1
+  }
+  const placeAt = (x: number, y: number, z: number, click: Vector3 | null = null) => {
+    const item = inv.held()
+    if (!item || x < 0 || y < 0 || z < 0 || x >= W || y >= H || z >= D || get(x, y, z) !== B.AIR) return
+    if (doorAt.has(at(x, y, z))) return
+    const door = item.type === B.DOOR
+    const tall = door ? 2 : 1
+    const overlaps =
+      x + 1 > pos.x - HALF &&
+      x < pos.x + HALF &&
+      z + 1 > pos.z - HALF &&
+      z < pos.z + HALF &&
+      y + tall > pos.y &&
+      y < pos.y + TALL
+    if (overlaps) return
+    if (door) {
+      // Necesita suelo firme debajo y dos huecos libres
+      if (y + 1 >= H || get(x, y + 1, z) !== B.AIR || doorAt.has(at(x, y + 1, z)) || !fullBlock(x, y - 1, z)) return
+      if (playerDoors.size >= MAX_DOORS) return opts.onStage({ type: 'say', text: `Caben ${MAX_DOORS} puertas como mucho` })
+      const facing = Math.round(((-yaw / (Math.PI / 2)) % 4 + 4) % 4) % 4
+      const hinge = hingeFor(x, y, z, facing, click)
+      playerDoors.set(at(x, y, z), { facing, hinge })
+      setBlock(x, y, z, B.DOOR)
+      setBlock(x, y + 1, z, B.DOOR)
+    } else {
+      if (item.type === B.BENCH) {
+        if (benches.size >= MAX_BENCHES) return opts.onStage({ type: 'say', text: `Caben ${MAX_BENCHES} mesas como mucho` })
+        benches.add(at(x, y, z))
+      }
+      setBlock(x, y, z, item.type)
+    }
+    if (door || item.type === B.BENCH) syncFurniture()
+    opts.onSound('place')
+    swing = 0
+    inv.take()
+    setHand()
+    emitInventory()
+  }
+  const toggleDoor = (lower: number) => {
+    const next = hubBlocks[lower] === B.DOOR ? B.DOOR_OPEN : B.DOOR
+    const x = lower & 127
+    const y = lower >> 14
+    const z = (lower >> 7) & 127
+    setBlock(x, y, z, next)
+    setBlock(x, y + 1, z, next)
+    syncFurniture()
+    opts.onSound('latch')
+    swing = 0
+  }
+  // Quitar la puerta, o el bloque sobre el que se apoya, la devuelve al inventario
+  const breakDoor = (lower: number) => {
+    const x = lower & 127
+    const y = lower >> 14
+    const z = (lower >> 7) & 127
+    playerDoors.delete(lower)
+    setBlock(x, y, z, B.AIR)
+    setBlock(x, y + 1, z, B.AIR)
+    burstBlock(x, y, z, B.DOOR, 8)
+    give(B.DOOR)
+    syncFurniture()
+  }
+  const hitPoint = new Vector3()
+  // Clic central: el bloque apuntado pasa a la mano si lo llevas
+  const pickBlock = () => {
+    if (!raycast(eye, dir, 6)) return
+    const type = hit.type === B.DOOR_OPEN ? B.DOOR : hit.type
+    if (!BLOCKS[type]?.fixed && inv.pick(type)) changeInventory(() => {})
+  }
+  // Apuntando al vacío desde un borde, el bloque va delante de los pies: así se tienden puentes también en táctil
+  const ledge = (): [number, number, number] | null => {
+    if (!onGround || dir.y > -0.2) return null
+    const y = Math.round(pos.y) - 1
+    const x = Math.floor(pos.x)
+    const z = Math.floor(pos.z)
+    const ax = Math.abs(dir.x)
+    const az = Math.abs(dir.z)
+    const alongX: [number, number] = [Math.sign(dir.x), 0]
+    const alongZ: [number, number] = [0, Math.sign(dir.z)]
+    // En diagonal también vale el otro eje, para ir en escalera
+    const steps = ax >= az ? [alongX, ...(az > ax * 0.4 ? [alongZ] : [])] : [alongZ, ...(ax > az * 0.4 ? [alongX] : [])]
+    if (!isSolid(get(x, y, z))) return steps.some(([sx, sz]) => isSolid(get(x - sx, y, z - sz))) ? [x, y, z] : null
+    for (const [sx, sz] of steps) if (get(x + sx, y, z + sz) === B.AIR) return [x + sx, y, z + sz]
+    return null
+  }
   const act = (place: boolean, reach: number) => {
     if (stage) {
       if (stage.over) return
@@ -2830,33 +3124,36 @@ export async function createFactory(opts: FactoryOptions) {
       if (along < 0 || along > spot.far || (blocked && hit.dist < along)) continue
       if (p.lengthSq() - along * along < spot.r * spot.r) return spot.tap()
     }
-    if (!blocked) return
+    if (!blocked) {
+      const cell = place ? ledge() : null
+      return cell ? placeAt(cell[0], cell[1], cell[2]) : undefined
+    }
     const door = doorAt.get(at(hit.x, hit.y, hit.z))
     if (door !== undefined) return tapDoor(door)
+    const own = isDoor(hit.type) ? doorLower(at(hit.x, hit.y, hit.z)) : -1
     if (place) {
-      const x = hit.x + hit.nx
-      const y = hit.y + hit.ny
-      const z = hit.z + hit.nz
-      const left = inventory.get(selected) ?? 0
-      if (!left || x < 0 || y < 0 || z < 0 || x >= W || y >= H || z >= D || get(x, y, z) !== B.AIR) return
-      if (doorAt.has(at(x, y, z))) return
-      const overlaps =
-        x + 1 > pos.x - HALF &&
-        x < pos.x + HALF &&
-        z + 1 > pos.z - HALF &&
-        z < pos.z + HALF &&
-        y + 1 > pos.y &&
-        y < pos.y + TALL
-      if (overlaps) return
-      setBlock(x, y, z, selected)
-      opts.onSound('place')
+      // Clic derecho usa la puerta o la mesa; agachado, pone el bloque contra ellas
+      if (!sneaking()) {
+        if (own >= 0) return toggleDoor(own)
+        if (hit.type === B.BENCH) return openCrafting(3)
+      }
+      hitPoint.copy(eye).addScaledVector(dir, hit.dist)
+      return placeAt(hit.x + hit.nx, hit.y + hit.ny, hit.z + hit.nz, hitPoint)
+    }
+    if (own >= 0) {
+      opts.onSound('break')
       swing = 0
-      if (left > 1) inventory.set(selected, left - 1)
-      else inventory.delete(selected)
+      breakDoor(own)
       setHand()
       return emitInventory()
     }
     if (BLOCKS[hit.type].fixed) return
+    const above = doorLower(at(hit.x, hit.y + 1, hit.z))
+    if (above === at(hit.x, hit.y + 1, hit.z)) breakDoor(above)
+    if (hit.type === B.BENCH) {
+      benches.delete(at(hit.x, hit.y, hit.z))
+      syncFurniture()
+    }
     burstBlock(hit.x, hit.y, hit.z, hit.type, hit.type === B.GIFT ? 20 : 8)
     opts.onSound(hit.type === B.GIFT ? 'gift' : 'break')
     swing = 0
@@ -2921,7 +3218,17 @@ export async function createFactory(opts: FactoryOptions) {
   let jumpHeld = false
   let fireHeld = false
   let actionHeld = false
+  let placeHeld = false
+  // Botón del ratón mantenido en la fábrica: -1 ninguno, 0 picar, 2 poner
+  let mouseHeld = -1
+  // Correr como en Minecraft: Ctrl o doble toque de W; agacharse con Mayúsculas
+  let runLatch = false
+  let lastForward = 0
+  let wheel = 0
+  let crouch = 0
+  const sneaking = () => keys.has('ShiftLeft') || keys.has('ShiftRight')
   let hubRepeat = 0
+  const pad = { x: 0, y: 0, lx: 0, ly: 0, run: false }
   // Piloto automático para las pruebas: sustituye a teclado y ratón
   let bot: { f: number; s: number; jump: boolean; fire: boolean; run?: boolean; yaw: number; pitch: number } | null = null
   let timeScale = 1
@@ -2940,6 +3247,10 @@ export async function createFactory(opts: FactoryOptions) {
       return bound()
     }
     if (sprinting()) return
+    if (ringOf()) {
+      pitch = Math.max(-0.45, Math.min(0.4, pitch - dy * speed))
+      return
+    }
     yaw -= dx * speed
     pitch = Math.max(-1.5, Math.min(1.5, pitch - dy * speed))
   }
@@ -2952,6 +3263,14 @@ export async function createFactory(opts: FactoryOptions) {
       if (!locked()) return lock()
       fireHeld = e.button === 0
       aimCenter()
+      if (stage) return act(e.button === 2, 6)
+      // Como en Minecraft: izquierdo pica, derecho pone o usa, central copia el bloque; mantenidos, repiten
+      if (e.button === 1) {
+        e.preventDefault()
+        return pickBlock()
+      }
+      mouseHeld = e.button
+      hubRepeat = e.button === 2 ? 0.2 : 0.25
       return act(e.button === 2, 6)
     }
     const rect = canvas.getBoundingClientRect()
@@ -3001,6 +3320,7 @@ export async function createFactory(opts: FactoryOptions) {
   }
   const onUp = (e: PointerEvent) => {
     fireHeld = false
+    if (e.pointerType === 'mouse') mouseHeld = -1
     const touch = touches.get(e.pointerId)
     if (!touch) return
     touches.delete(e.pointerId)
@@ -3041,25 +3361,36 @@ export async function createFactory(opts: FactoryOptions) {
     if (paused) return
     keys.add(e.code)
     if (e.code === 'Space') e.preventDefault()
-    if (e.code === 'KeyV' && !e.repeat) setView(view + 1)
+    if ((e.code === 'KeyV' || e.code === 'F5') && !e.repeat) setView(view + 1)
+    if (e.code === 'F5') e.preventDefault()
+    if ((e.code === 'KeyW' || e.code === 'ArrowUp') && !e.repeat) {
+      const now = performance.now()
+      if (now - lastForward < 300) runLatch = true
+      lastForward = now
+    }
+    if (e.code === 'ControlLeft' || e.code === 'ControlRight') runLatch = true
     if ((e.code === 'KeyQ' || (e.code === 'Space' && flying())) && stage) {
       aimCenter()
       act(true, 6)
     }
+    if (e.code === 'KeyE' && !stage && !e.repeat) return openCrafting(2)
     if (e.code === 'KeyE' || e.code === 'KeyF') {
       aimCenter()
       if (stage || (raycast(eye, dir, 6) && doorAt.has(at(hit.x, hit.y, hit.z)))) act(false, 6)
     }
-    if (e.code.startsWith('Digit') && !stage) {
-      const type = [...inventory.keys()][Number(e.code.slice(5)) - 1]
-      if (type) {
-        selected = type
-        setHand()
-        emitInventory()
-      }
-    }
+    const digit = /^Digit([1-9])$/.exec(e.code)
+    if (digit && !stage) selectSlot(Number(digit[1]) - 1)
   }
   const onKeyUp = (e: KeyboardEvent) => keys.delete(e.code)
+  // La rueda recorre la barra; los trackpads mandan muchos pasos pequeños y se suman
+  const onWheel = (e: WheelEvent) => {
+    if (!locked() || paused || stage) return
+    e.preventDefault()
+    wheel += e.deltaMode ? e.deltaY * 40 : e.deltaY
+    if (Math.abs(wheel) < 40) return
+    selectSlot(inv.selected + Math.sign(wheel))
+    wheel = 0
+  }
   const onMenu = (e: Event) => e.preventDefault()
   const onContextLost = (e: Event) => e.preventDefault()
 
@@ -3100,8 +3431,8 @@ export async function createFactory(opts: FactoryOptions) {
   // Física: gravedad, colisiones por ejes, cintas, camas elásticas y chocolate
   let speedNow = 0
   const step = (dt: number) => {
-    let f = stick.y + (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0)
-    let s = stick.x + (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0)
+    let f = stick.y + pad.y + (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0)
+    let s = stick.x + pad.x + (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0)
     if (bot) {
       f = bot.f
       s = bot.s
@@ -3111,6 +3442,14 @@ export async function createFactory(opts: FactoryOptions) {
     if (len > 1) {
       f /= len
       s /= len
+    }
+    const ring = ringOf()
+    if (ring) {
+      ring.input(s, f, jumpHeld || keys.has('Space') || !!bot?.jump, pitch)
+      vel.set(0, 0, 0)
+      onGround = true
+      speedNow = 0
+      return
     }
     if (flying()) {
       const grip = Math.min(1, dt * 12)
@@ -3135,9 +3474,11 @@ export async function createFactory(opts: FactoryOptions) {
       (liquidLevel !== null && pos.y + 0.4 < liquidLevel)
     if (inLiquid && !wasLiquid) opts.onSound('splash')
     // En táctil se corre llevando la palanca a tope hacia delante
-    const sprint = f > 0 && (keys.has('ShiftLeft') || !!bot?.run || (stick.y > 0.92 && Math.abs(stick.x) < 0.5))
+    const sneak = sneaking() && !inLiquid
+    if (f <= 0 || sneak) runLatch = false
+    const sprint = f > 0 && !sneak && (runLatch || pad.run || !!bot?.run || (stick.y > 0.92 && Math.abs(stick.x) < 0.5))
     const turbo = !!(stage && !stage.over && 'boost' in stage.run && stage.run.boost())
-    const speed = inLiquid ? 2.6 : (sprint ? 7 : 4.8) * (1 + stats.speed * SPEED_STEP) * (turbo ? 1.35 : 1)
+    const speed = inLiquid ? 2.6 : (sprint ? 7 : sneak ? 1.45 : 4.8) * (1 + stats.speed * SPEED_STEP) * (turbo ? 1.35 : 1)
     const sin = Math.sin(yaw)
     const cos = Math.cos(yaw)
     const grip = Math.min(1, dt * (onGround || inLiquid ? 14 : 4.5))
@@ -3177,14 +3518,20 @@ export async function createFactory(opts: FactoryOptions) {
     let bumped = false
     const wantX = pos.x + (vel.x + pushX) * dt
     const wantZ = pos.z + (vel.z + pushZ) * dt
+    // Agachado no se cae por los bordes
+    const edge = sneak && onGround
     if (hits(wantX, pos.y, pos.z)) {
       bumped = true
       vel.x = 0
-    } else pos.x = wantX
+    } else if (edge && !hits(wantX, pos.y - 0.6, pos.z)) vel.x = 0
+    else pos.x = wantX
     if (hits(pos.x, pos.y, wantZ)) {
       bumped = true
       vel.z = 0
-    } else pos.z = wantZ
+    } else if (edge && !hits(pos.x, pos.y - 0.6, wantZ)) vel.z = 0
+    else pos.z = wantZ
+    if (bumped) runLatch = false
+    crouch += ((sneak ? 1 : 0) - crouch) * Math.min(1, dt * 14)
 
     const wasGround = onGround
     onGround = false
@@ -3226,6 +3573,8 @@ export async function createFactory(opts: FactoryOptions) {
       return
     }
     if (pos.y < -14) respawn()
+    if (onGround && Math.hypot(pos.x - SPOT.isle[0], pos.z - SPOT.isle[2]) < 6) triggerOnce('isle')
+    if (onGround && Math.hypot(pos.x - SPOT.brunch[0], pos.z - SPOT.brunch[2]) < 6) triggerOnce('brunch')
 
     for (let i = 0; i < world.coins.length; i++) {
       if (coinTaken[i]) continue
@@ -3457,7 +3806,7 @@ export async function createFactory(opts: FactoryOptions) {
         if (bot) {
           yaw = bot.yaw
           pitch = bot.pitch
-        }
+        } else if ((pad.lx || pad.ly) && !flying()) look(pad.lx * dt, pad.ly * dt * 0.8, 3.2)
         step(dt)
         if (stage) {
           stage.invuln -= dt
@@ -3478,18 +3827,20 @@ export async function createFactory(opts: FactoryOptions) {
               act(false, 6)
             }
           }
-        } else if (actionHeld) {
+        } else if (actionHeld || placeHeld || (mouseHeld >= 0 && locked())) {
           hubRepeat -= dt
           if (hubRepeat <= 0) {
-            hubRepeat = 0.28
+            const putting = mouseHeld >= 0 ? mouseHeld === 2 : placing || placeHeld
+            hubRepeat = mouseHeld >= 0 ? (putting ? 0.2 : 0.25) : 0.28
             aimCenter()
-            act(placing, 6)
+            act(putting, 6)
           }
         }
       }
     }
 
     const space = flying()
+    const ring = preview ? null : ringOf()
     let bob = 0
     if (preview) {
       if (flyState) {
@@ -3551,14 +3902,19 @@ export async function createFactory(opts: FactoryOptions) {
       shake = Math.max(0, shake - dt * 1.8)
       bob = Math.sin(stride * 1.9) * 0.035
       const jolt = reducedMotion ? 0 : shake * 0.3
-      const eyeY = EYE * grown()
+      const eyeY = EYE * grown() - crouch * 0.3
       camera.position.set(
         pos.x + (Math.random() - 0.5) * jolt,
         pos.y + eyeY + bob + (Math.random() - 0.5) * jolt,
         pos.z + (Math.random() - 0.5) * jolt
       )
       camera.rotation.set(pitch, yaw, 0)
-      if (space) {
+      if (ring) {
+        if (!ringShown) showRing()
+        const v = ring.view
+        camera.position.set(v.x + (Math.random() - 0.5) * jolt, v.y + (Math.random() - 0.5) * jolt, v.z + (Math.random() - 0.5) * jolt)
+        camera.rotation.set(v.pitch, v.yaw, v.roll)
+      } else if (space) {
         camera.position.set(
           FIELD.x + (Math.random() - 0.5) * jolt * 3,
           FIELD.y + shipDist,
@@ -3576,7 +3932,7 @@ export async function createFactory(opts: FactoryOptions) {
         camera.position.y += 0.15 - bob
         if (view === 2) camera.rotation.set(-pitch, yaw + Math.PI, 0)
       }
-      avatar.visible = !space && view > 0 && camDist > 0.9
+      avatar.visible = !space && !ring && view > 0 && camDist > 0.9
       const fov = baseFov + (speedNow > 5.5 ? 7 : 0) + (warp > 0 ? (0.5 - warp) * 70 : 0)
       if (Math.abs(fov - camera.fov) > 0.05) {
         camera.fov += (fov - camera.fov) * Math.min(1, dt * 8)
@@ -3659,11 +4015,12 @@ export async function createFactory(opts: FactoryOptions) {
     skyClock += dt
     if (skyClock > 20) {
       skyClock = 0
-      updateSky()
+      if (!ring) updateSky()
     }
     skyUniforms.uTime.value = time
     if (clouds.visible) clouds.position.x = 64 + ((time * 1.1) % CLOUD_PERIOD) - CLOUD_PERIOD * 0.5
     lamp.value.copy(lampBase).multiplyScalar(1 + Math.sin(time * 3.1) * 0.035)
+    if (ring) lightRing(ring.view)
     stripes.offset.y = (time * 1.2) % 1
 
     // Un trozo del mundo por frame, el más cercano primero
@@ -3803,6 +4160,14 @@ export async function createFactory(opts: FactoryOptions) {
       yeti.position.y = SPOT.yeti[1] + (near && !reducedMotion ? Math.abs(Math.sin(time * 6)) * 0.3 : 0)
       yeti.scale.set(1.1, 1.1 * (1 + Math.sin(time * 2) * 0.03), 1.1)
 
+      // El jurado se gira hacia quien pisa su isla y da saltitos con el 10 en alto
+      const fan = Math.hypot(pos.x - SPOT.brunch[0], pos.z - SPOT.brunch[2]) < 7 && pos.y > G - 2
+      let judgeTurn = ((fan ? Math.atan2(pos.x - SPOT.judge[0], pos.z - SPOT.judge[2]) : 0) - judge.rotation.y + Math.PI) % (Math.PI * 2) - Math.PI
+      if (judgeTurn < -Math.PI) judgeTurn += Math.PI * 2
+      judge.rotation.y += judgeTurn * Math.min(1, dt * 6)
+      judge.position.y = SPOT.judge[1] + (fan && !reducedMotion ? Math.abs(Math.sin(time * 5)) * 0.22 : 0)
+      blob(SPOT.judge[0], SPOT.judge[1], SPOT.judge[2], 0.45)
+
       // Streamers escondidos en sus habitaciones subterráneas: solo animar si el jugador está cerca del subsuelo
       if (pos.y < G + 2) {
         for (let i = 0; i < streamers.length; i++) {
@@ -3903,6 +4268,7 @@ export async function createFactory(opts: FactoryOptions) {
     canvas.addEventListener('pointerup', onUp)
     canvas.addEventListener('pointercancel', onUp)
     canvas.addEventListener('contextmenu', onMenu)
+    canvas.addEventListener('wheel', onWheel, { passive: false })
     document.addEventListener('mousemove', onMouseMove)
     document.addEventListener('pointerlockchange', onLockChange)
     window.addEventListener('keydown', onKeyDown)
@@ -3924,6 +4290,7 @@ export async function createFactory(opts: FactoryOptions) {
   }
   opts.onView?.(view)
   emitInventory()
+  syncFurniture()
   opts.onCoins(coinCount(), world.coins.length, false)
 
   return {
@@ -3961,6 +4328,8 @@ export async function createFactory(opts: FactoryOptions) {
     goToDoor(day: number) {
       const i = byDay.get(day)
       if (i === undefined || stage || warp > 0) return
+      doorAngle[i] = doorGoal[i]
+      writeDoor(i)
       faceDoor(slots[i])
     },
     async enterDoor(day: number): Promise<boolean> {
@@ -3972,6 +4341,7 @@ export async function createFactory(opts: FactoryOptions) {
         states[day] = 'opened'
         doorGoal[i] = OPEN_ANGLE
         doorAngle[i] = OPEN_ANGLE
+        writeDoor(i)
         buildPortals()
       }
       await enterStage(day)
@@ -4009,7 +4379,7 @@ export async function createFactory(opts: FactoryOptions) {
       })
     },
     retryStage() {
-      if (stage) void enterStage(stage.def.day)
+      if (stage) void enterStage(stage.def.day, ringDay === stage.def.day)
     },
     // Solo para pruebas: piloto automático, velocidad del tiempo y lectura del estado
     debug: {
@@ -4064,7 +4434,8 @@ export async function createFactory(opts: FactoryOptions) {
       touches.clear()
       stick.x = stick.y = 0
       opts.onStick(0, 0, 0, 0, false)
-      jumpHeld = fireHeld = actionHeld = false
+      jumpHeld = fireHeld = actionHeld = placeHeld = false
+      Object.assign(pad, { x: 0, y: 0, lx: 0, ly: 0, run: false })
     },
     play() {
       paused = false
@@ -4083,6 +4454,17 @@ export async function createFactory(opts: FactoryOptions) {
       aimCenter()
       act(stage ? false : placing, 6)
     },
+    place(value: boolean) {
+      placeHeld = value
+      if (!value || paused || warp > 0 || stage) return
+      hubRepeat = 0.32
+      aimCenter()
+      act(true, 6)
+    },
+    // Mando: palancas ya filtradas (y hacia delante positiva) y carrera
+    setPad(x: number, y: number, lx: number, ly: number, run: boolean) {
+      Object.assign(pad, { x, y, lx, ly, run })
+    },
     lookBy(dx: number, dy: number) {
       if (paused || warp > 0) return
       look(dx, dy, 0.0055)
@@ -4098,12 +4480,40 @@ export async function createFactory(opts: FactoryOptions) {
     setPlacing(value: boolean) {
       placing = value
     },
-    pick(type: number) {
-      if (!inventory.has(type)) return
-      selected = type
-      dirty = true
-      setHand()
-      emitInventory()
+    // Casilla de la barra (0-8)
+    select: selectSlot,
+    scrollHotbar(delta: number) {
+      selectSlot(inv.selected + delta)
+    },
+    openInventory() {
+      openCrafting(2)
+    },
+    // Pantalla de inventario: los ids de casilla son los de inventory.ts (0-35, rejilla 36-44 y resultado 45)
+    inventory: {
+      click: (id: number, button: 0 | 1) => changeInventory(() => inv.click(id, button)),
+      shift: (id: number) => changeInventory(() => inv.shift(id)),
+      swap: (id: number, bar: number) => changeInventory(() => inv.swap(id, bar)),
+      collect: () => changeInventory(() => inv.collect()),
+      spread: (ids: number[], button: 0 | 1) => changeInventory(() => inv.spread(ids, button)),
+      fill: (index: number, max: boolean) => {
+        let done = false
+        changeInventory(() => (done = inv.fill(index, max)))
+        return done
+      },
+      close() {
+        changeInventory(() => inv.close())
+        persist()
+      },
+    },
+    // Recetas para el libro: casillas de 3 x 3 por filas y si necesitan la mesa de trabajo
+    recipes() {
+      const info = (type: number) => ({ type, name: BLOCKS[type].name, icon: iconOf(type) })
+      return RECIPES.map((recipe) => ({
+        group: recipe.group,
+        out: { ...info(recipe.out), count: recipe.count },
+        table: needsTable(recipe),
+        cells: layout(recipe, 3)!.map((type) => (type ? info(type) : null)),
+      }))
     },
     wipe() {
       wiped = true
@@ -4136,6 +4546,7 @@ export async function createFactory(opts: FactoryOptions) {
       canvas.removeEventListener('pointerup', onUp)
       canvas.removeEventListener('pointercancel', onUp)
       canvas.removeEventListener('contextmenu', onMenu)
+      canvas.removeEventListener('wheel', onWheel)
       canvas.removeEventListener('webglcontextlost', onContextLost)
       for (const chunk of hubChunks) chunk?.geometry.dispose()
       for (const chunk of stageChunks) chunk?.geometry.dispose()

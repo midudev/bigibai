@@ -9,6 +9,9 @@ const C = 64
 // Centro de la plaza de la aldea
 const VX = 110
 const VZ = 83
+// Islas sueltas: el faro al suroeste y el Mundial de Desayunos al noreste
+const ISLE = { x: 7, z: 119, r: 6 }
+const BRUNCH = { x: 120, z: 7, r: 6 }
 
 export const B = {
   AIR: 0,
@@ -60,6 +63,12 @@ export const B = {
   PLASTER: 46,
   TIMBER: 47,
   WINDOW: 48,
+  TURRON: 49,
+  STAR: 50,
+  BAUBLE: 51,
+  BENCH: 52,
+  DOOR: 53,
+  DOOR_OPEN: 54,
 } as const
 
 interface BlockDef {
@@ -119,6 +128,13 @@ export const BLOCKS: Record<number, BlockDef> = {
   [B.PLASTER]: { color: 0xeee2c8, name: 'Enlucido' },
   [B.TIMBER]: { color: 0x4f3220, name: 'Viga' },
   [B.WINDOW]: { color: 0xffbf5e, name: 'Ventana', glow: true },
+  // Solo salen del taller
+  [B.TURRON]: { color: 0xe2bf86, name: 'Turrón' },
+  [B.STAR]: { color: 0xffe14a, name: 'Estrella', glow: true },
+  [B.BAUBLE]: { color: 0xe23448, name: 'Bola de Navidad', glow: true },
+  [B.BENCH]: { color: 0xa8743f, name: 'Mesa de trabajo' },
+  [B.DOOR]: { color: 0x9a6b3a, name: 'Puerta de madera' },
+  [B.DOOR_OPEN]: { color: 0x9a6b3a, name: 'Puerta de madera' },
 }
 
 // Lo que puede salir de un regalo sorpresa
@@ -1110,6 +1126,85 @@ export function generate() {
   coin(98, 2, 28)
   coin(96, 2, 30)
 
+  // Islas sueltas: el hueco no se salta ni con cama elástica, así que solo se llega tendiendo un puente.
+  // Van al final para no mover los índices de las monedas guardadas
+  const islet = (ix: number, iz: number, radius: number, phase: number) => {
+    for (let z = iz - 8; z <= iz + 8; z++) {
+      for (let x = ix - 8; x <= ix + 8; x++) {
+        const dx = x - ix
+        const dz = z - iz
+        const edge = radius + Math.sin(Math.atan2(dz, dx) * 3 + phase) * 0.7
+        const r = Math.hypot(dx, dz)
+        if (r > edge) continue
+        for (let y = Math.max(0, Math.round(7 - (edge - r) * 1.3)); y < G; y++) {
+          set(x, y, z, y === G - 1 ? B.SNOW : y >= 4 ? B.CHOC : B.STEEL_DARK)
+        }
+      }
+    }
+  }
+  islet(ISLE.x, ISLE.z, ISLE.r, 0.5)
+  // Estribos con farol a cada lado del hueco, para que se vea por dónde va el puente
+  const abutment = (x: number, z: number) => {
+    for (const [dx, dz] of [[0, 0], [-1, 0], [0, -1], [1, 0], [0, 1]]) {
+      if (get(x + dx, G - 1, z + dz) === B.SNOW) set(x + dx, G - 1, z + dz, B.COBBLE)
+    }
+    for (const s of [-1, 1]) {
+      const px = x + s
+      const pz = z + s
+      if (get(px, G - 1, pz) !== B.COBBLE && get(px, G - 1, pz) !== B.SNOW) continue
+      fill(px, G, pz, px, G + 2, pz, B.TIMBER)
+      set(px, G + 3, pz, B.GLOW)
+    }
+    strand(x - 0.5, G + 3.9, z - 0.5, x + 1.5, G + 3.9, z + 1.5, 0.5)
+  }
+  abutment(23, 102)
+  abutment(ISLE.x + 3, ISLE.z - 3)
+  for (let i = 1; i <= 2; i++) set(ISLE.x + i, G - 1, ISLE.z - i, B.COBBLE)
+  // Faro de bandas rojas y blancas con galería, linterna y tejado
+  const lx = ISLE.x - 2
+  const lz = ISLE.z + 2
+  for (let y = G; y <= G + 9; y++) fill(lx - 1, y, lz - 1, lx + 1, y, lz + 1, (y - G) & 2 ? B.RED : B.CREAM)
+  for (let y = G + 1; y <= G + 7; y += 3) set(lx + 1, y, lz - 1, B.WINDOW)
+  fill(lx - 2, G + 10, lz - 2, lx + 2, G + 10, lz + 2, B.STONE)
+  for (const i of [-2, 2]) for (const j of [-2, 2]) set(lx + i, G + 11, lz + j, B.TIMBER)
+  for (const i of [-1, 1]) for (const j of [-1, 1]) fill(lx + i, G + 11, lz + j, lx + i, G + 12, lz + j, B.STEEL_DARK)
+  fill(lx, G + 11, lz, lx, G + 12, lz, B.GLOW)
+  fill(lx - 1, G + 13, lz - 1, lx + 1, G + 13, lz + 1, B.ROOF_RED)
+  set(lx, G + 14, lz, B.ROOF_RED)
+  set(lx, G + 15, lz, B.GOLD)
+  pine(ISLE.x + 3, ISLE.z + 3)
+  for (const [x, z] of [[ISLE.x + 1, ISLE.z - 1], [ISLE.x - 3, ISLE.z - 2], [ISLE.x + 2, ISLE.z + 1]]) set(x, G, z, B.GIFT)
+  coin(ISLE.x, G, ISLE.z)
+  coin(lx + 2, G + 11, lz)
+  coin(ISLE.x + 3, G, ISLE.z - 3)
+
+  // Mundial de Desayunos: cuadro de eliminatorias con la copa encima y la mesa del jurado
+  islet(BRUNCH.x, BRUNCH.z, BRUNCH.r, 3.8)
+  abutment(104, 23)
+  abutment(BRUNCH.x - 3, BRUNCH.z + 3)
+  for (let i = 1; i <= 2; i++) set(BRUNCH.x - i, G - 1, BRUNCH.z + i, B.COBBLE)
+  const bz = BRUNCH.z - 4
+  fill(BRUNCH.x - 5, G + 1, bz, BRUNCH.x + 5, G + 7, bz, B.TIMBER)
+  fill(BRUNCH.x - 4, G + 2, bz, BRUNCH.x + 4, G + 6, bz, B.CREAM)
+  for (const x of [BRUNCH.x - 4, BRUNCH.x, BRUNCH.x + 4]) set(x, G, bz, B.TIMBER)
+  for (const s of [-1, 1]) {
+    fill(BRUNCH.x + s * 3, G + 2, bz, BRUNCH.x + s * 3, G + 6, bz, B.COAL)
+    fill(BRUNCH.x + Math.min(s, s * 2), G + 4, bz, BRUNCH.x + Math.max(s, s * 2), G + 4, bz, B.COAL)
+    for (const y of [G + 2, G + 6]) set(BRUNCH.x + s * 4, y, bz, s < 0 ? (y === G + 2 ? B.GOLD : B.RED) : y === G + 2 ? B.GINGER : B.PINK)
+  }
+  set(BRUNCH.x, G + 4, bz, B.GLOW)
+  fill(BRUNCH.x - 1, G + 8, bz - 1, BRUNCH.x + 1, G + 8, bz + 1, B.FRAME_GOLD)
+  fill(BRUNCH.x, G + 9, bz, BRUNCH.x, G + 10, bz, B.FRAME_GOLD)
+  fill(BRUNCH.x - 1, G + 11, bz - 1, BRUNCH.x + 1, G + 11, bz + 1, B.FRAME_GOLD)
+  ring(BRUNCH.x - 1, bz - 1, BRUNCH.x + 1, bz + 1, G + 12, B.FRAME_GOLD)
+  ring(BRUNCH.x - 1, bz - 1, BRUNCH.x + 1, bz + 1, G + 13, B.FRAME_GOLD)
+  for (const s of [-1, 1]) fill(BRUNCH.x + s * 2, G + 12, bz, BRUNCH.x + s * 2, G + 13, bz, B.FRAME_GOLD)
+  strand(BRUNCH.x - 5, G + 7.9, bz + 1.1, BRUNCH.x + 6, G + 7.9, bz + 1.1, 0.4, 2)
+  fill(BRUNCH.x - 2, G, BRUNCH.z, BRUNCH.x + 2, G, BRUNCH.z, B.FRAME_WOOD)
+  for (const [x, z] of [[BRUNCH.x + 3, BRUNCH.z + 1], [BRUNCH.x - 4, BRUNCH.z - 1]]) set(x, G, z, B.GIFT)
+  coin(BRUNCH.x, G + 12, bz)
+  coin(BRUNCH.x + 2, G, BRUNCH.z + 2)
+
   const spawn = { x: 64.5, y: G, z: 117.5, yaw: 0 }
   fill(64, G, 117, 64, G + 1, 117, B.AIR)
   // Sitios que el motor necesita conocer: secretos y el centro que rodea el avión
@@ -1122,6 +1217,10 @@ export function generate() {
     zulo: [53.5, 2, 77.5] as Vec3,
     cuarto: [88.5, 2, 103.5] as Vec3,
     contador: [96.5, 2, 26.5] as Vec3,
+    isle: [ISLE.x + 0.5, G, ISLE.z + 0.5] as Vec3,
+    brunch: [BRUNCH.x + 0.5, G, BRUNCH.z + 0.5] as Vec3,
+    judge: [BRUNCH.x + 0.5, G, BRUNCH.z - 1.5] as Vec3,
+    table: [BRUNCH.x - 2, G + 1, BRUNCH.z] as Vec3,
   }
 
   // Reliquias escondidas: cada una da un punto de nivel

@@ -31,7 +31,7 @@ const status = !experienceEnabled
   ? 'La experiencia ha finalizado.'
   : currentDay === 0
     ? 'La primera puerta se abre el 1 de diciembre.'
-    : 'Abre las puertas encendidas y crúzalas.'
+    : ''
 
 const SITE_NAME = 'Big Ibai'
 const siteUrl = new URL('/', Astro.site).href
@@ -155,6 +155,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
         class="factory-canvas"
         role="img"
         aria-label="Mundo de bloques de la fábrica de regalos con 24 puertas numeradas"></canvas>
+      <div class="blackout" aria-hidden="true"></div>
 
       <p class="factory-loading" role="status">Generando el mundo…</p>
       <noscript>
@@ -167,7 +168,9 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
       </noscript>
 
       <div class="hud hud-head">
-        <a href="/#calendario" class="pixel-btn" aria-label="Salir de la fábrica">Salir</a>
+        <a href="/#calendario" class="pixel-btn tool-btn" data-exit title="Salir de la fábrica">
+          <i class="tool-icon" aria-hidden="true"></i><span>Salir de la fábrica</span>
+        </a>
         <h1>La fábrica<span class="sr-only"> de regalos en 3D — {CAMPAIGN.name}</span></h1>
         <ul class="stats">
           <li><span class="icon icon-door"></span><span data-progress>0</span>/{CAMPAIGN.totalDays}</li>
@@ -185,18 +188,24 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
       </div>
 
       <div class="hud hud-tools">
-        <button type="button" class="pixel-btn" data-room-open>Sala</button>
-        <button type="button" class="pixel-btn tool-btn" data-mute aria-pressed="true">
+        <button type="button" class="pixel-btn tool-btn" data-room-open title="Sala">
+          <i class="tool-icon" aria-hidden="true"></i><span>Sala</span>
+        </button>
+        <button type="button" class="pixel-btn tool-btn" data-mute aria-pressed="true" title="Sin sonido">
           <i class="tool-icon" aria-hidden="true"></i><span data-label>Sin sonido</span>
         </button>
-        <button type="button" class="pixel-btn tool-btn" data-view aria-pressed="false">
+        <button type="button" class="pixel-btn tool-btn" data-view aria-pressed="false" title="Cámara (V)" aria-keyshortcuts="V">
           <i class="tool-icon" aria-hidden="true"></i><span>Cámara</span>
         </button>
-        <button type="button" class="pixel-btn tool-btn" data-help>
+        <button type="button" class="pixel-btn tool-btn" data-help title="Pausa">
           <i class="tool-icon" aria-hidden="true"></i><span>Pausa</span>
         </button>
-        <button type="button" class="pixel-btn" data-reset>Reiniciar</button>
-        <button type="button" class="pixel-btn" data-leave>Abandonar</button>
+        <button type="button" class="pixel-btn tool-btn" data-reset title="Reiniciar">
+          <i class="tool-icon" aria-hidden="true"></i><span>Reiniciar</span>
+        </button>
+        <button type="button" class="pixel-btn tool-btn" data-leave title="Abandonar">
+          <i class="tool-icon" aria-hidden="true"></i><span>Abandonar</span>
+        </button>
       </div>
 
       <span class="crosshair" aria-hidden="true"></span>
@@ -230,7 +239,13 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
           <button type="button" class="pixel-btn emote-btn" data-emote="celebrate" title="Festejar (C)">Festejar <kbd>C</kbd></button>
           <button type="button" class="pixel-btn emote-btn" data-emote="gg" title="GG (G)">GG <kbd>G</kbd></button>
         </div>
-        <ol class="hotbar" aria-label="Bloques"></ol>
+        <div class="inventory">
+          <p class="hotbar-name" data-hotbar-name aria-hidden="true"></p>
+          <ol class="hotbar" aria-label="Barra rápida"></ol>
+          <button type="button" class="pixel-btn tool-btn" data-craft-open title="Inventario (E)" aria-keyshortcuts="E">
+            <i class="tool-icon" aria-hidden="true"></i><span>Inventario</span>
+          </button>
+        </div>
       </div>
 
       <div class="hud stage-hud">
@@ -266,11 +281,12 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
       </div>
 
       <span class="hurt" aria-hidden="true"></span>
+      <p class="ring-call" data-ring-call aria-live="assertive"></p>
       <canvas class="iris" data-iris aria-hidden="true"></canvas>
 
       <section class="start" aria-labelledby="start-title">
         <h2 id="start-title" data-start-title>La fábrica de regalos</h2>
-        <p data-status>{status}</p>
+        <p data-status hidden={!status}>{status}</p>
         {unlockAllDoors && (
           <p class="unlock-banner">
             Todas las puertas desbloqueadas · <a href="/fabrica?abrir=off">Desactivar</a>
@@ -290,7 +306,6 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
             ))
           }
         </ol>
-        <p class="doors-hint">Elige una puerta para aparecer delante de ella.</p>
         <button type="button" class="pixel-btn pixel-btn--main" data-play>Jugar</button>
         <button type="button" class="pixel-btn" data-levelup hidden></button>
         <div class="start-tools">
@@ -300,13 +315,21 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
           <button type="button" class="pixel-btn" data-leave>Abandonar</button>
         </div>
         <ul class="controls controls-desktop">
-          <li><kbd>WASD</kbd> moverte · <kbd>Espacio</kbd> saltar</li>
-          <li><kbd>Clic</kbd> acción · <kbd>Clic derecho</kbd> especial</li>
-          <li><kbd>V</kbd> cámara en tercera persona · <kbd>Z/X/C/G</kbd> emotes</li>
+          <li><kbd>WASD</kbd> moverte · <kbd>Espacio</kbd> saltar · <kbd>Ctrl</kbd> o doble <kbd>W</kbd> correr · <kbd>Mayús</kbd> agacharte</li>
+          <li><kbd>Clic</kbd> picar · <kbd>Clic derecho</kbd> poner o usar · <kbd>Clic central</kbd> copiar bloque</li>
+          <li><kbd>Rueda</kbd> o <kbd>1-9</kbd> barra · <kbd>E</kbd> inventario · <kbd>F5</kbd> cámara · <kbd>F1</kbd> ocultar HUD</li>
+          <li><kbd>Z/X/C/G</kbd> emotes · En las fases, <kbd>Clic derecho</kbd> especial</li>
         </ul>
         <ul class="controls controls-touch">
           <li>Izquierda: andar · Derecha: mirar</li>
           <li>Toca bloques o puertas · Mantén Atacar para apuntar y disparar</li>
+          <li>Cofre: inventario y recetas · En modo Poner, toca la mesa de trabajo para usarla</li>
+        </ul>
+        <ul class="controls controls-pad">
+          <li>Palanca izquierda: andar · <kbd data-pad-key="L3">LS</kbd> correr · Palanca derecha: mirar</li>
+          <li><kbd data-pad-key="A">A</kbd> saltar · <kbd data-pad-key="RT">RT</kbd> acción · <kbd data-pad-key="LT">LT</kbd> poner o especial</li>
+          <li><kbd data-pad-key="LB">LB</kbd> <kbd data-pad-key="RB">RB</kbd> barra · <kbd data-pad-key="Y">Y</kbd> cámara · Cruceta: emotes</li>
+          <li><kbd data-pad-key="BACK">View</kbd> inventario · <kbd data-pad-key="START">Menu</kbd> pausa · <kbd data-pad-key="B">B</kbd> volver</li>
         </ul>
         <p class="build" data-build></p>
       </section>
@@ -333,6 +356,38 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
           }
         </ul>
       </section>
+
+      <section class="craft" role="dialog" aria-modal="true" aria-labelledby="craft-title" tabindex="-1" hidden>
+        <div class="craft-main">
+          <div class="craft-head">
+            <button type="button" class="pixel-btn tool-btn" data-book-toggle aria-pressed="false" title="Libro de recetas">
+              <i class="tool-icon" aria-hidden="true"></i><span>Libro de recetas</span>
+            </button>
+            <h2 id="craft-title">Inventario</h2>
+          </div>
+          <div class="craft-table">
+            <div class="craft-grid" data-craft-grid aria-label="Rejilla de fabricar"></div>
+            <i class="craft-arrow" aria-hidden="true"></i>
+            <div data-craft-out></div>
+          </div>
+          <div class="craft-bag" data-craft-bag aria-label="Mochila"></div>
+          <div class="craft-bar" data-craft-bar aria-label="Barra rápida"></div>
+          <p class="craft-status" role="status" data-craft-status></p>
+        </div>
+        <div class="craft-book" data-book hidden>
+          <div class="book-top">
+            <div class="book-tabs" role="group" aria-label="Grupos de recetas" data-book-tabs></div>
+            <button type="button" class="pixel-btn tool-btn" data-book-only aria-pressed="false" title="Solo lo que puedes fabricar">
+              <i class="tool-icon" aria-hidden="true"></i><span>Solo lo que puedes fabricar</span>
+            </button>
+          </div>
+          <ul class="book-list" aria-label="Recetas" data-book-list></ul>
+          <p class="book-empty" data-book-empty hidden>Con lo que llevas no puedes fabricar nada de aquí</p>
+        </div>
+        <button type="button" class="panel-close" data-craft-close aria-label="Cerrar">×</button>
+      </section>
+      <div class="craft-cursor" data-craft-cursor aria-hidden="true" hidden><i></i><b></b></div>
+      <p class="craft-tip" data-craft-tip aria-hidden="true" hidden></p>
 
       <section class="prize" role="dialog" aria-modal="true" aria-labelledby="prize-title" hidden>
         <div class="prize-card" data-prize-card tabindex="-1">
@@ -654,8 +709,20 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     top: max(10px, env(safe-area-inset-top));
     right: max(10px, env(safe-area-inset-right));
   }
+  .tool-btn {
+    width: 40px;
+    padding: 0;
+  }
+  .tool-btn span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
   .tool-icon {
-    display: none;
+    display: block;
     width: 20px;
     height: 20px;
     filter: drop-shadow(2px 2px 0 #0009);
@@ -677,6 +744,18 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
   }
   [data-view] .tool-icon {
     --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' shape-rendering='crispEdges'%3E%3Cpath fill-rule='evenodd' d='M0 2h10v7H0zM2 1h3v1H2zM3 4h4v4H3zM4 5h2v2H4z'/%3E%3C/svg%3E");
+  }
+  [data-exit] .tool-icon {
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h6v1H0zM0 1h1v8H0zM5 1h1v2H5zM5 7h1v2H5zM0 9h6v1H0zM7 2h1v1H7zM7 3h2v1H7zM3 4h7v2H3zM7 6h2v1H7zM7 7h1v1H7z'/%3E%3C/svg%3E");
+  }
+  [data-room-open] .tool-icon {
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' shape-rendering='crispEdges'%3E%3Cpath d='M6 0h2v1H6zM1 1h2v1H1zM5 1h4v2H5zM0 2h4v2H0zM6 3h2v1H6zM1 4h2v1H1zM5 5h4v1H5zM0 6h4v1H0zM5 6h5v1H5zM0 7h5v3H0zM6 7h4v3H6z'/%3E%3C/svg%3E");
+  }
+  [data-reset] .tool-icon {
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' shape-rendering='crispEdges'%3E%3Cpath d='M2 0h4v1H2zM7 0h1v1H7zM1 1h7v1H1zM0 2h2v1H0zM5 2h3v1H5zM0 3h2v1H0zM4 3h4v1H4zM0 4h2v1H0zM0 5h2v2H0zM8 5h2v2H8zM1 7h2v1H1zM7 7h2v1H7zM2 8h6v1H2zM3 9h4v1H3z'/%3E%3C/svg%3E");
+  }
+  [data-leave] .tool-icon {
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h2v1H0zM0 1h5v1H0zM7 1h2v1H7zM0 2h9v2H0zM0 4h3v1H0zM4 4h4v1H4zM0 5h2v5H0z'/%3E%3C/svg%3E");
   }
   [data-help] .tool-icon {
     --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' shape-rendering='crispEdges'%3E%3Cpath d='M2 1h2v8H2zM6 1h2v8H6z'/%3E%3C/svg%3E");
@@ -863,23 +942,35 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     max-width: 100%;
     pointer-events: auto;
   }
-  .hotbar {
+  .inventory {
+    position: relative;
     display: flex;
-    margin: 0;
-    padding: 2px 10px;
-    overflow-x: auto;
-    list-style: none;
-    scrollbar-width: none;
-    touch-action: pan-x;
+    align-items: center;
+    gap: 8px;
+    box-sizing: border-box;
+    padding: 0 10px;
+    --bar-slot: clamp(30px, calc((100vw - 84px) / 9), 46px);
+  }
+  [data-craft-open] .tool-icon {
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' shape-rendering='crispEdges'%3E%3Cpath d='M1 1h8v1H1zM0 2h10v2H0zM4 4h2v1H4zM0 5h4v4H0zM6 5h4v4H6zM4 6h2v3H4z'/%3E%3C/svg%3E");
   }
   .hotbar {
-    gap: 0;
+    display: flex;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .hotbar :global(li + li) {
+    margin-left: -3px;
   }
   .hotbar :global(button) {
     position: relative;
     display: block;
-    width: 46px;
-    height: 46px;
+    box-sizing: border-box;
+    width: var(--bar-slot);
+    height: var(--bar-slot);
+    padding: 0;
     border: 3px solid #1a1a1a;
     background: #3a3f4bcc;
     box-shadow:
@@ -888,25 +979,56 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     color: #fff;
     font: inherit;
     cursor: pointer;
-    touch-action: pan-x;
   }
   .hotbar :global(button[aria-pressed='true']) {
-    border-color: #fff;
     z-index: 1;
+    border-color: #fff;
+    box-shadow:
+      0 0 0 3px #000,
+      inset 3px 3px 0 #0006,
+      inset -3px -3px 0 #fff3;
   }
-  .hotbar :global(i) {
+  .hotbar :global(i),
+  .craft :global(.inv-slot i),
+  .craft-cursor i {
     position: absolute;
     inset: 3px 3px 5px;
     background: var(--block) center / contain no-repeat;
     filter: drop-shadow(0 2px 0 #0006);
+    pointer-events: none;
   }
-  .hotbar :global(b) {
+  .hotbar :global(b),
+  .craft :global(.inv-slot b),
+  .craft-cursor b {
     position: absolute;
-    right: 3px;
-    bottom: 1px;
+    right: 2px;
+    bottom: 0;
     font-size: 8px;
     font-weight: normal;
+    line-height: 1.4;
     text-shadow: 1px 1px 0 #000;
+    pointer-events: none;
+  }
+  .hotbar-name {
+    position: absolute;
+    bottom: calc(100% + 4px);
+    left: 50%;
+    margin: 0;
+    padding: 1px 6px;
+    background: #0008;
+    font-size: 9px;
+    white-space: nowrap;
+    opacity: 0;
+    translate: -50% 0;
+    transition: opacity 0.4s;
+    pointer-events: none;
+  }
+  .hotbar-name.is-visible {
+    opacity: 1;
+    transition: none;
+  }
+  .factory.no-hud.is-playing :is(.hud, .crosshair) {
+    visibility: hidden;
   }
   .start {
     position: absolute;
@@ -1065,35 +1187,41 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     outline-offset: 0;
     animation: door-today 1s steps(1) infinite;
   }
-  /* Abierta: detrás está el portal a su fase */
-  .door[data-state='opened'],
-  .door[data-state='done'] {
-    --open: 74deg;
-    --way: radial-gradient(circle at 60% 55%, #e9fffb 0 9%, #21c7b0 10% 24%, #0f6f8f 25% 40%, #0b3a6b 41% 56%, #06143a 57%);
+  /* Abierta: la hoja plegada contra el marco y detrás el portal a su fase */
+  .door[data-state='opened'] {
+    --way: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 14' preserveAspectRatio='none' shape-rendering='crispEdges'%3E%3Cpath fill='%230b3a6b' d='M5 3h3v1H5zM4 4h1v1H4zM8 4h1v1H8zM3 5h1v1H3zM9 5h1v1H9zM3 6h1v1H3zM9 6h1v1H9zM3 7h1v1H3zM9 7h1v1H9zM3 8h1v1H3zM9 8h1v1H9zM3 9h1v1H3zM9 9h1v1H9zM4 10h1v1H4zM8 10h1v1H8zM5 11h3v1H5z'/%3E%3Cpath fill='%230f6f8f' d='M5 4h3v1H5zM4 5h1v1H4zM8 5h1v1H8zM4 6h1v1H4zM8 6h1v1H8zM4 7h1v1H4zM8 7h1v1H8zM4 8h1v1H4zM8 8h1v1H8zM4 9h1v1H4zM8 9h1v1H8zM5 10h3v1H5z'/%3E%3Cpath fill='%2321c7b0' d='M5 5h3v1H5zM5 6h1v1H5zM7 6h1v1H7zM5 7h1v1H5zM7 7h1v1H7zM5 8h1v1H5zM7 8h1v1H7zM5 9h3v1H5z'/%3E%3Cpath fill='%23e9fffb' d='M6 6h1v1H6zM6 7h1v1H6zM6 8h1v1H6z'/%3E%3C/svg%3E") center / 100% 100% no-repeat, #06143a;
   }
+  .door[data-state='opened'] .door-way {
+    animation: door-portal 0.8s steps(1) infinite;
+  }
+  .door[data-state='opened'] .door-leaf {
+    right: auto;
+    width: 28%;
+    transform: none;
+  }
+  .door[data-state='opened'] .door-leaf::before,
+  .door[data-state='opened'] .door-leaf::after,
+  .door[data-state='done'] .door-leaf::before {
+    display: none;
+  }
+  /* Superada: cerrada, en verde y con un tic */
   .door[data-state='done'] {
-    --leaf: #91e4bc;
-    --leaf-hi: #d2f7e5;
-    --leaf-lo: #3f9c78;
-    --knob: #fff;
+    --leaf: #2f9e6a;
+    --leaf-hi: #6fdca4;
+    --leaf-lo: #1b6644;
+    --knob: #d2f7e5;
     --plate: #91e4bc;
   }
-  .door[data-state='done'] .door-way::after {
-    content: '';
-    position: absolute;
+  .door[data-state='done'] .door-leaf::after {
     inset: 0;
-    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9' shape-rendering='crispEdges'%3E%3Cpath fill='%23ffd24a' d='M4 0h1v2H4zM3 2h3v1H3zM0 3h9v1H0zM1 4h7v1H1zM2 5h5v1H2zM2 6h2v1H2zM5 6h2v1H5zM1 7h2v1H1zM6 7h2v1H6zM1 8h1v1H1zM7 8h1v1H7z'/%3E%3C/svg%3E")
-      60% 56% / 18px 18px no-repeat;
+    border: 0;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 7' shape-rendering='crispEdges'%3E%3Cpath fill='%23fff' d='M7 0h2v1H7zM6 1h3v1H6zM0 2h2v1H0zM5 2h3v1H5zM0 3h3v1H0zM4 3h3v1H4zM1 4h5v1H1zM2 5h3v1H2zM3 6h1v1H3z'/%3E%3C/svg%3E") 50% 58% / 18px 14px no-repeat;
     filter: drop-shadow(2px 2px 0 #000);
   }
   @media (hover: hover) {
     .door[data-state='unlocked']:hover,
     .door[data-state='today']:hover {
       --open: 56deg;
-    }
-    .door[data-state='opened']:hover,
-    .door[data-state='done']:hover {
-      --open: 82deg;
     }
     .door[data-state='locked']:hover .door-leaf {
       animation: door-rattle 0.4s ease-in-out;
@@ -1102,6 +1230,11 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
   @keyframes door-today {
     50% {
       outline-color: var(--brand-accent);
+    }
+  }
+  @keyframes door-portal {
+    50% {
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 14' preserveAspectRatio='none' shape-rendering='crispEdges'%3E%3Cpath fill='%230f6f8f' d='M5 3h3v1H5zM4 4h1v1H4zM8 4h1v1H8zM3 5h1v1H3zM9 5h1v1H9zM3 6h1v1H3zM9 6h1v1H9zM3 7h1v1H3zM9 7h1v1H9zM3 8h1v1H3zM9 8h1v1H9zM3 9h1v1H3zM9 9h1v1H9zM4 10h1v1H4zM8 10h1v1H8zM5 11h3v1H5z'/%3E%3Cpath fill='%2321c7b0' d='M5 4h3v1H5zM4 5h1v1H4zM8 5h1v1H8zM4 6h1v1H4zM8 6h1v1H8zM4 7h1v1H4zM8 7h1v1H8zM4 8h1v1H4zM8 8h1v1H8zM4 9h1v1H4zM8 9h1v1H8zM5 10h3v1H5z'/%3E%3Cpath fill='%239ff5e6' d='M5 5h3v1H5zM5 6h1v1H5zM7 6h1v1H7zM5 7h1v1H5zM7 7h1v1H7zM5 8h1v1H5zM7 8h1v1H7zM5 9h3v1H5z'/%3E%3Cpath fill='%23fff' d='M6 6h1v1H6zM6 7h1v1H6zM6 8h1v1H6z'/%3E%3C/svg%3E");
     }
   }
   @keyframes door-rattle {
@@ -1120,16 +1253,12 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
       transition: none;
     }
     .door[data-state='today'],
+    .door[data-state='opened'] .door-way,
     .door[data-state='locked']:hover .door-leaf {
       animation: none;
     }
   }
-  .doors-hint {
-    color: #cbd6f2;
-    font-size: 9px;
-  }
-  .in-stage .doors,
-  .in-stage .doors-hint {
+  .in-stage .doors {
     display: none;
   }
   @media (max-width: 520px) {
@@ -1152,8 +1281,23 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     font: inherit;
     text-shadow: none;
   }
-  .controls-touch {
+  .controls-touch,
+  .controls-pad {
     display: none;
+  }
+  /* Con mando: su leyenda, foco visible en los menús y sin controles táctiles */
+  .factory.is-pad .controls-pad {
+    display: grid;
+  }
+  .controls-pad kbd.is-glyph {
+    font: 700 12px/1 system-ui, sans-serif;
+  }
+  .factory.is-pad :is(.controls-desktop, .controls-touch, .hud-pad, .hud-emotes-touch, .stick, .stick-hint) {
+    display: none !important;
+  }
+  .factory.is-pad :focus {
+    outline: 3px solid #fff;
+    outline-offset: 2px;
   }
   @media (pointer: coarse), (hover: none) {
     .controls-desktop {
@@ -1190,7 +1334,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
   .factory:not(.in-stage) .stage-hud,
   .factory:not(.in-stage) .hearts,
   .factory:not(.in-stage) [data-leave],
-  .in-stage .hotbar,
+  .in-stage .inventory,
   .in-stage [data-mode],
   .in-stage [data-reset] {
     display: none;
@@ -1339,6 +1483,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
   }
   .has-result .start,
   .has-levelup .start,
+  .has-craft .start,
   .has-room .start {
     display: none !important;
   }
@@ -1542,6 +1687,51 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     .victory,
     .victory * {
       animation: none !important;
+    }
+  }
+  .blackout {
+    position: absolute;
+    inset: 0;
+    background: #000;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.35s ease-out;
+  }
+  .is-dark .blackout {
+    opacity: 1;
+    transition: none;
+  }
+  .ring-call {
+    position: absolute;
+    top: 34%;
+    left: 50%;
+    margin: 0;
+    color: #fff;
+    font-size: clamp(26px, 7vw, 60px);
+    white-space: nowrap;
+    text-shadow:
+      4px 4px 0 #000,
+      -2px -2px 0 #000;
+    opacity: 0;
+    translate: -50% -50%;
+    pointer-events: none;
+  }
+  .ring-call.is-on {
+    animation: ring-call 1.2s ease-out forwards;
+  }
+  @keyframes ring-call {
+    0% {
+      opacity: 0;
+      scale: 2.2;
+    }
+    12%,
+    70% {
+      opacity: 1;
+      scale: 1;
+    }
+    100% {
+      opacity: 0;
+      scale: 0.9;
     }
   }
   .hurt {
@@ -1751,7 +1941,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
   }
 
   .no-webgl .factory-canvas,
-  .no-webgl .hotbar,
+  .no-webgl .inventory,
   .no-webgl .hud-pad,
   .no-webgl .hud-tools,
   .no-webgl .start {
@@ -1761,7 +1951,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     visibility: visible;
   }
 
-  /* Tablet y móvil: arriba solo iconos; Sala, Reiniciar y Abandonar pasan al menú de pausa */
+  /* Tablet y móvil: Sala, Reiniciar y Abandonar pasan al menú de pausa */
   @media (max-width: 1100px), (max-height: 520px) and (pointer: coarse) {
     .hud-head {
       flex-wrap: nowrap;
@@ -1777,21 +1967,6 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     .hud-tools [data-reset],
     .hud-tools [data-leave] {
       display: none;
-    }
-    .hud-tools .tool-btn {
-      width: 40px;
-      padding: 0;
-    }
-    .tool-btn span {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-      white-space: nowrap;
-    }
-    .tool-icon {
-      display: block;
     }
     .is-paused .hud-tools {
       display: none;
@@ -1811,7 +1986,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
       padding: 6px 8px;
       font-size: 8px;
     }
-    .hud-tools .tool-btn {
+    .hud .tool-btn {
       width: 36px;
       padding: 0;
     }
@@ -1862,7 +2037,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
       padding: 5px 6px;
       font-size: 7.5px;
     }
-    .hud-tools .tool-btn {
+    .hud .tool-btn {
       width: 34px;
       padding: 0;
     }
@@ -1986,6 +2161,330 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     }
   }
 
+  .craft {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    z-index: 30;
+    display: flex;
+    align-items: flex-start;
+    gap: 14px;
+    box-sizing: border-box;
+    max-width: calc(100% - 16px);
+    max-height: calc(100% - 16px);
+    padding: 12px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    border: 4px solid #000;
+    background: #10204af2;
+    box-shadow:
+      inset 4px 4px 0 #3a5ca888,
+      inset -4px -4px 0 #050b1f,
+      0 14px 40px #000c;
+    translate: -50% -50%;
+    --slot: clamp(28px, min(calc((100vw - 64px) / 9), calc((100dvh - 150px) / 7.4)), 40px);
+  }
+  .craft[hidden] {
+    display: none;
+  }
+  .craft:focus-visible {
+    outline: none;
+  }
+  .craft-main {
+    display: grid;
+    flex: none;
+  }
+  .craft-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-right: 40px;
+  }
+  .craft h2 {
+    margin: 0;
+    color: #ffd24a;
+    font-size: 12px;
+    font-weight: normal;
+  }
+  [data-book-toggle] .tool-icon {
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' shape-rendering='crispEdges'%3E%3Cpath d='M1 0h8v1H1zM1 1h1v9H1zM8 1h1v6H8zM3 2h4v1H3zM3 4h3v1H3zM2 7h7v1H2zM8 8h1v1H8zM2 9h7v1H2z'/%3E%3C/svg%3E");
+  }
+  [data-book-only] .tool-icon {
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' shape-rendering='crispEdges'%3E%3Cpath d='M1 1h6v3H1zM7 2h2v1H7zM4 4h2v6H4z'/%3E%3C/svg%3E");
+  }
+  .craft-table {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    min-height: calc(var(--slot) * 3);
+    margin: 8px 0 10px;
+  }
+  .craft-grid {
+    display: grid;
+    grid-template-columns: repeat(var(--size, 2), var(--slot));
+  }
+  .craft-arrow {
+    width: 24px;
+    height: 24px;
+    background: #cbd6f2;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' shape-rendering='crispEdges'%3E%3Cpath d='M0 4h6v2H0zM6 2h1v6H6zM7 3h1v4H7zM8 4h1v2H8z'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' shape-rendering='crispEdges'%3E%3Cpath d='M0 4h6v2H0zM6 2h1v6H6zM7 3h1v4H7zM8 4h1v2H8z'/%3E%3C/svg%3E") center / contain no-repeat;
+  }
+  .craft-bag,
+  .craft-bar {
+    display: grid;
+    grid-template-columns: repeat(9, var(--slot));
+  }
+  .craft-bar {
+    margin-top: 6px;
+  }
+  .craft :global(.inv-slot) {
+    position: relative;
+    display: block;
+    box-sizing: border-box;
+    width: var(--slot);
+    height: var(--slot);
+    padding: 0;
+    border: 2px solid #1a1a1a;
+    background: #3a3f4b;
+    box-shadow:
+      inset 2px 2px 0 #0008,
+      inset -2px -2px 0 #ffffff2a;
+    color: #fff;
+    font: inherit;
+    cursor: pointer;
+    touch-action: none;
+  }
+  .craft :global(.inv-slot[hidden]) {
+    display: none;
+  }
+  .craft :global(.inv-slot:hover),
+  .craft :global(.inv-slot.is-drag) {
+    background: #646d88;
+  }
+  .craft :global(.inv-out) {
+    width: calc(var(--slot) * 1.35);
+    height: calc(var(--slot) * 1.35);
+  }
+  .craft :global(.inv-slot.is-ghost) {
+    background: #5c2a3a;
+  }
+  .craft :global(.inv-slot.is-ghost i) {
+    opacity: 0.45;
+  }
+  .craft-status {
+    min-height: 1.5em;
+    margin: 6px 0 0;
+    color: #8ff0b0;
+    font-size: 8px;
+    text-align: center;
+  }
+  .craft-book {
+    display: flex;
+    flex-direction: column;
+    order: -1;
+    gap: 8px;
+    align-self: stretch;
+    width: max(calc(var(--slot) * 5 + 10px), 186px);
+    min-height: 0;
+  }
+  .craft-book[hidden] {
+    display: none;
+  }
+  .book-top {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .book-tabs {
+    display: flex;
+    flex: 1;
+    gap: 4px;
+  }
+  .book-tabs :global(button) {
+    display: grid;
+    place-items: center;
+    box-sizing: border-box;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 3px solid #000;
+    background: #2b3a66;
+    box-shadow:
+      inset 2px 2px 0 #ffffff33,
+      inset -2px -2px 0 #0006;
+    cursor: pointer;
+  }
+  .book-tabs :global(button[aria-pressed='true']) {
+    background: #5b6b8f;
+  }
+  .book-tabs :global(i) {
+    width: 22px;
+    height: 22px;
+    background: var(--block) center / contain no-repeat;
+  }
+  .book-tabs :global(i.is-all) {
+    width: 16px;
+    height: 16px;
+    background: #fff;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' shape-rendering='crispEdges'%3E%3Cpath d='M1 1h2v2H1zM4 1h2v2H4zM7 1h2v2H7zM1 4h2v2H1zM4 4h2v2H4zM7 4h2v2H7zM1 7h2v2H1zM4 7h2v2H4zM7 7h2v2H7z'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' shape-rendering='crispEdges'%3E%3Cpath d='M1 1h2v2H1zM4 1h2v2H4zM7 1h2v2H7zM1 4h2v2H1zM4 4h2v2H4zM7 4h2v2H7zM1 7h2v2H1zM4 7h2v2H4zM7 7h2v2H7z'/%3E%3C/svg%3E") center / contain no-repeat;
+  }
+  .book-tabs :global(span) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .book-list {
+    display: grid;
+    flex: 1 1 auto;
+    grid-template-columns: repeat(auto-fill, var(--slot));
+    align-content: start;
+    gap: 2px;
+    min-height: calc(var(--slot) * 2);
+    margin: 0;
+    padding: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    list-style: none;
+  }
+  .book-list :global(li[hidden]) {
+    display: none;
+  }
+  .book-list :global(.book-recipe) {
+    touch-action: manipulation;
+  }
+  .book-list :global(.book-recipe[data-state='lack']) {
+    background: #7a2f3c;
+  }
+  .book-list :global(.book-recipe[data-state='lack']:hover) {
+    background: #9a3d4c;
+  }
+  .book-list :global(.book-recipe[data-state='table'] i) {
+    opacity: 0.4;
+  }
+  .book-list :global(.book-recipe[data-state='table'])::before {
+    content: '3×3';
+    position: absolute;
+    top: 0;
+    left: 2px;
+    color: #ffd24a;
+    font-size: 6px;
+    line-height: 1.4;
+    text-shadow: 1px 1px 0 #000;
+  }
+  .book-empty {
+    margin: 0;
+    color: #b7c8ee;
+    font-size: 8px;
+  }
+  .book-empty[hidden] {
+    display: none;
+  }
+  @media (max-width: 640px) {
+    .craft {
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    .craft-book {
+      order: 0;
+      width: 100%;
+    }
+    .book-list {
+      min-height: 0;
+      max-height: calc(var(--slot) * 3 + 6px);
+    }
+  }
+  .craft-cursor {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 32;
+    width: 36px;
+    height: 36px;
+    margin: -18px 0 0 -18px;
+    pointer-events: none;
+  }
+  .craft-cursor[hidden],
+  .craft-tip[hidden] {
+    display: none;
+  }
+  .craft-tip {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 33;
+    max-width: 240px;
+    margin: 0;
+    padding: 4px 7px;
+    border: 3px solid #2d1a5e;
+    background: #12051ef2;
+    font-size: 9px;
+    line-height: 1.6;
+    pointer-events: none;
+  }
+  .craft-tip :global(small) {
+    display: block;
+    color: #b7c8ee;
+    font-size: 8px;
+  }
+  .craft-tip :global(small.is-bad) {
+    color: #ff8a94;
+  }
+  :is(.start, .levelup, .prize-card, .craft, .book-list, .room-modal, .room-list) {
+    --scroll-size: 16px;
+    --scroll-edge: 3px;
+  }
+  @media (pointer: coarse) {
+    :is(.start, .levelup, .prize-card, .craft, .book-list, .room-modal, .room-list) {
+      --scroll-size: 10px;
+      --scroll-edge: 2px;
+    }
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    :is(.start, .levelup, .prize-card, .craft, .book-list, .room-modal, .room-list) {
+      scrollbar-color: #5b6b8f #050b1f;
+    }
+  }
+  :is(.start, .levelup, .prize-card, .craft, .book-list, .room-modal, .room-list)::-webkit-scrollbar {
+    width: var(--scroll-size);
+    height: var(--scroll-size);
+  }
+  :is(.start, .levelup, .prize-card, .craft, .book-list, .room-modal, .room-list)::-webkit-scrollbar-track {
+    border: var(--scroll-edge) solid #000;
+    background: #050b1f;
+    box-shadow: inset var(--scroll-edge) var(--scroll-edge) 0 #0009;
+  }
+  :is(.start, .levelup, .prize-card, .craft, .book-list, .room-modal, .room-list)::-webkit-scrollbar-thumb {
+    min-height: 36px;
+    border: var(--scroll-edge) solid #000;
+    background: #5b6b8f
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 4 7' shape-rendering='crispEdges'%3E%3Cpath fill='%232b3a66' d='M0 0h4v1H0zM0 3h4v1H0zM0 6h4v1H0z'/%3E%3Cpath fill='%23a9b8db' d='M0 1h4v1H0zM0 4h4v1H0z'/%3E%3C/svg%3E")
+      center / 4px 7px no-repeat;
+    box-shadow:
+      inset 2px 2px 0 #ffffff55,
+      inset -2px -2px 0 #0006;
+  }
+  :is(.start, .levelup, .prize-card, .craft, .book-list, .room-modal, .room-list)::-webkit-scrollbar-thumb:hover {
+    background-color: #7385b0;
+  }
+  :is(.start, .levelup, .prize-card, .craft, .book-list, .room-modal, .room-list)::-webkit-scrollbar-thumb:active {
+    background-color: #ffd24a;
+    box-shadow:
+      inset -2px -2px 0 #ffffff55,
+      inset 2px 2px 0 #0006;
+  }
+  :is(.start, .levelup, .prize-card, .craft, .book-list, .room-modal, .room-list)::-webkit-scrollbar-button {
+    display: none;
+  }
+  :is(.start, .levelup, .prize-card, .craft, .book-list, .room-modal, .room-list)::-webkit-scrollbar-corner {
+    background: transparent;
+  }
   .room-modal {
     position: absolute;
     top: 50%;
@@ -2165,8 +2664,9 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
 </style>
 
 <script>
-  import type { DoorState, Factory, HotbarItem, SecretId, StageEvent, StageHud } from '@/factory/engine'
+  import type { DoorState, Factory, InventoryView, ItemView, SecretId, StageEvent, StageHud } from '@/factory/engine'
   import { createAudio, type Sfx } from '@/factory/audio'
+  import { PAD, createGamepad, focusables, moveFocus, padLabels, type PadFamily, type PadFrame } from '@/factory/gamepad'
   import { RELIC_COUNT, SPEED_STEP, STAT_IDS, STAT_MAX, STRENGTH_STEP, shieldTime, type PlayerStats, type StatId } from '@/factory/stats'
   import {
     createFactoryHubClient,
@@ -2206,6 +2706,8 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     zulo: 'El zulo subterráneo: «¡Esto no es un juego, es un estilo de vida!»',
     cuarto: 'El cuarto del sur: «¡Bokerón, baja pa abajo que hay sitio de sobra!»',
     contador: 'El búnker nevado: «¡Tres, dos, uno... se viene contador histórico!»',
+    isle: 'La isla del faro: has llegado por tu propio puente',
+    brunch: 'El Mundial de Desayunos: el jurado te da un 10 por cruzar el puente',
   }
 
   const readJson = <T,>(key: string, fallback: T): T => {
@@ -2266,6 +2768,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
   const touch = matchMedia('(pointer: coarse), (hover: none)').matches
   if (touch && !readJson(STICK_KEY, false)) root.classList.add('needs-stick-hint')
   const buzz = (pattern: number | number[]) => {
+    if (usingPad) gamepad.rumble([pattern].flat().reduce((sum, ms) => sum + ms, 0))
     if (touch && !reducedMotion) navigator.vibrate?.(pattern)
   }
   // En móvil se juega a pantalla completa: sin barras del navegador ni gestos que saquen de la partida
@@ -2279,6 +2782,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
   let placing = false
   let stageDay = 0
   let stageStart = 0
+  let usingPad = false
 
   const stateOf = (day: number): DoorState =>
     done.has(day) ? 'done' : opened.has(day) ? 'opened' : (byDay.get(day)?.state ?? 'locked')
@@ -2338,6 +2842,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     for (const btn of root.querySelectorAll<HTMLElement>('[data-mute]')) {
       const label = btn.querySelector<HTMLElement>('[data-label]') ?? btn
       label.textContent = audio.muted ? 'Sin sonido' : 'Sonido'
+      if (label !== btn) btn.title = label.textContent
       btn.setAttribute('aria-pressed', String(audio.muted))
     }
   }
@@ -2425,7 +2930,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     if (previous) factory?.setState(previous.day, stateOf(previous.day))
     factory?.setState(today, stateOf(today))
     paintDoors()
-    statusText.textContent = 'Abre las puertas encendidas y crúzalas.'
+    statusText.hidden = true
     say(`¡La puerta ${today} ya se puede abrir!`, 'door')
     nextUnlock = today < days.length ? nextUnlock + DAY_MS : NaN
     factory?.setNextDoor(nextDoorInfo())
@@ -2444,9 +2949,10 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     if (paused) closeEmotes()
     factory?.setPaused(paused)
   }
+  // Con mando no se captura el ratón: el navegador lo rechazaría sin un clic
   const resume = () => {
     setPaused(false)
-    factory?.play()
+    if (!usingPad) factory?.play()
   }
   const syncActionLabel = (weapon?: string) => {
     if (stageDay) actionButton.textContent = weapon === 'snow' ? 'Disparo' : 'Atacar'
@@ -2520,14 +3026,17 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     offerLevelUp(resume)
   }
 
-  const onDoor = (day: number, state: DoorState) => {
-    if (state === 'locked') return say(`La casilla ${day} se abre el ${day} de diciembre`, 'locked')
-    if (state === 'opened' || state === 'done') return say('Cruza la puerta para entrar en la fase')
+  const openDoor = (day: number) => {
     opened.add(day)
     saveJson(OPENED_KEY, [...opened])
     factory?.setState(day, 'opened')
     paintDoors()
     say(`Puerta ${day} abierta. Crúzala para entrar en la fase`, 'door')
+  }
+  const onDoor = (day: number, state: DoorState) => {
+    if (state === 'locked') return say(`La casilla ${day} se abre el ${day} de diciembre`, 'locked')
+    if (state === 'opened' || state === 'done') return say('Cruza la puerta para entrar en la fase')
+    openDoor(day)
   }
 
   const onSecret = (id: SecretId) => {
@@ -2538,42 +3047,403 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     say(isNew ? `Secreto: ${SECRETS[id]}` : SECRETS[id], isNew ? 'secret' : undefined)
   }
 
-  let hotbarTypes: number[] = []
-  let hotbarBtns: HTMLButtonElement[] = []
-  let hotbarCounts: HTMLElement[] = []
-  const onInventory = (items: HotbarItem[], selected: number) => {
-    const same = items.length === hotbarTypes.length && items.every((item, i) => item.type === hotbarTypes[i])
-    if (same) {
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i]
-        const btn = hotbarBtns[i]
-        btn.setAttribute('aria-pressed', String(item.type === selected))
-        btn.setAttribute('aria-label', `${item.name}, ${item.count}`)
-        hotbarCounts[i].textContent = String(item.count)
+  // Inventario como el de Minecraft: casillas 0-8 barra, 9-35 mochila, 36-44 rejilla y 45 resultado
+  type Recipe = ReturnType<Factory['recipes']>[number]
+  type Need = [type: number, need: { name: string; count: number }]
+  const OUT = 45
+  const BOOK_KEY = 'fabrica:recetas'
+  const STATE_TEXT = { can: '', lack: ', te faltan bloques', table: ', necesita la mesa de trabajo' }
+  const craftBox = $('.craft')
+  const craftTitle = $('#craft-title')
+  const craftStatus = $('[data-craft-status]')
+  const craftGrid = $('[data-craft-grid]')
+  const cursorEl = $('[data-craft-cursor]')
+  const tipEl = $('[data-craft-tip]')
+  const book = $('[data-book]')
+  const bookToggle = $('[data-book-toggle]')
+  const bookOnly = $('[data-book-only]')
+  const bookTabs = $('[data-book-tabs]')
+  const bookList = $('[data-book-list]')
+  const bookEmpty = $('[data-book-empty]')
+  const barName = $('[data-hotbar-name]')
+  const bookPrefs = readJson<{ open?: boolean; only?: boolean; group?: string }>(BOOK_KEY, {})
+  const saveBook = () => saveJson(BOOK_KEY, bookPrefs)
+  let inventory: InventoryView | null = null
+  let recipes: Recipe[] = []
+  let needs: Need[][] = []
+  let bookTiles: HTMLButtonElement[] = []
+  let ghost = -1
+  let hoverEl: HTMLElement | null = null
+  let drag: { ids: number[]; button: 0 | 1; pointer: number } | null = null
+  let press: { id: number; pointer: number } | null = null
+  let lastPick = { id: -1, at: 0 }
+  let longTimer = 0
+  const have = new Map<number, number>()
+
+  const paintItem = (el: HTMLElement, item: Pick<ItemView, 'icon' | 'count'> | null) => {
+    el.style.setProperty('--block', item ? `url(${item.icon})` : 'none')
+    el.lastElementChild!.textContent = item && item.count > 1 ? String(item.count) : ''
+  }
+  const slotButton = (className: string) => {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = className
+    button.append(document.createElement('i'), document.createElement('b'))
+    return button
+  }
+  const listItem = (child: HTMLElement) => {
+    const li = document.createElement('li')
+    li.append(child)
+    return li
+  }
+  const slotEls = new Map<number, HTMLButtonElement>()
+  const addSlots = (box: HTMLElement, from: number, to: number, className = 'inv-slot') => {
+    for (let id = from; id < to; id++) {
+      const button = slotButton(className)
+      button.dataset.slot = String(id)
+      slotEls.set(id, button)
+      box.append(button)
+    }
+  }
+  addSlots(craftGrid, 36, OUT)
+  addSlots($('[data-craft-out]'), OUT, OUT + 1, 'inv-slot inv-out')
+  addSlots($('[data-craft-bag]'), 9, 36)
+  addSlots($('[data-craft-bar]'), 0, 9)
+  const barEls = Array.from({ length: 9 }, (_, i) => {
+    const button = slotButton('')
+    button.dataset.bar = String(i)
+    return button
+  })
+  hotbar.replaceChildren(...barEls.map(listItem))
+
+  const inGrid = (cell: number, size: number) => size === 3 || (cell % 3 < 2 && cell < 6)
+  const itemAt = (id: number) => {
+    if (!inventory || id < 0) return null
+    if (id === OUT) return inventory.output
+    return id >= 36 ? inventory.grid[id - 36] : inventory.slots[id]
+  }
+  const countHave = () => {
+    have.clear()
+    if (!inventory) return
+    const { slots, grid, size } = inventory
+    const add = (item: ItemView | null) => {
+      if (item) have.set(item.type, (have.get(item.type) ?? 0) + item.count)
+    }
+    slots.forEach(add)
+    grid.forEach((item, i) => inGrid(i, size) && add(item))
+  }
+  const missing = (index: number) => needs[index].filter(([type, need]) => (have.get(type) ?? 0) < need.count)
+  const recipeState = (index: number) =>
+    recipes[index].table && inventory?.size !== 3 ? 'table' : missing(index).length ? 'lack' : 'can'
+
+  const buildBook = () => {
+    if (recipes.length || !factory) return
+    recipes = factory.recipes()
+    needs = recipes.map((recipe) => {
+      const map = new Map<number, Need[1]>()
+      for (const cell of recipe.cells) {
+        if (cell) map.set(cell.type, { name: cell.name, count: (map.get(cell.type)?.count ?? 0) + 1 })
       }
+      return [...map]
+    })
+    const groups = [...new Set(recipes.map((recipe) => recipe.group))]
+    if (bookPrefs.group && !groups.includes(bookPrefs.group)) bookPrefs.group = ''
+    const tab = (group: string, label: string, icon?: string) => {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.dataset.bookGroup = group
+      button.title = label
+      const i = document.createElement('i')
+      if (icon) i.style.setProperty('--block', `url(${icon})`)
+      else i.className = 'is-all'
+      button.append(i, Object.assign(document.createElement('span'), { textContent: label }))
+      return button
+    }
+    bookTabs.replaceChildren(
+      tab('', 'Todas las recetas'),
+      ...groups.map((group) => tab(group, group, recipes.find((recipe) => recipe.group === group)!.out.icon))
+    )
+    bookTiles = recipes.map((recipe, i) => {
+      const button = slotButton('inv-slot book-recipe')
+      button.dataset.recipe = String(i)
+      paintItem(button, recipe.out)
+      return button
+    })
+    bookList.replaceChildren(...bookTiles.map(listItem))
+  }
+  const paintBook = () => {
+    if (book.hidden || !inventory) return
+    countHave()
+    let shown = 0
+    recipes.forEach((recipe, i) => {
+      const state = recipeState(i)
+      const tile = bookTiles[i]
+      const visible = (!bookPrefs.group || recipe.group === bookPrefs.group) && (!bookPrefs.only || state === 'can')
+      tile.parentElement!.hidden = !visible
+      if (visible) shown++
+      tile.dataset.state = state
+      tile.setAttribute('aria-label', `${recipe.out.name} ×${recipe.out.count}${STATE_TEXT[state]}`)
+    })
+    bookEmpty.hidden = shown > 0
+    for (const tab of bookTabs.querySelectorAll<HTMLElement>('[data-book-group]')) {
+      tab.setAttribute('aria-pressed', String(tab.dataset.bookGroup === (bookPrefs.group ?? '')))
+    }
+    bookOnly.setAttribute('aria-pressed', String(!!bookPrefs.only))
+  }
+  const setBook = (open: boolean) => {
+    bookPrefs.open = open
+    saveBook()
+    book.hidden = !open
+    bookToggle.setAttribute('aria-pressed', String(open))
+    paintBook()
+  }
+
+  const showTip = (title: string, lines: [string, boolean][] = []) => {
+    tipEl.replaceChildren(
+      title,
+      ...lines.map(([text, bad]) => Object.assign(document.createElement('small'), { textContent: text, className: bad ? 'is-bad' : '' }))
+    )
+    tipEl.hidden = false
+  }
+  const syncTip = () => {
+    if (!hoverEl || craftBox.hidden) {
+      tipEl.hidden = true
       return
     }
-    hotbarTypes = items.map((item) => item.type)
-    hotbarBtns = []
-    hotbarCounts = []
-    hotbar.replaceChildren(
-      ...items.map((item) => {
-        const li = document.createElement('li')
-        const button = document.createElement('button')
-        button.type = 'button'
-        button.dataset.block = String(item.type)
-        button.setAttribute('aria-pressed', String(item.type === selected))
-        button.setAttribute('aria-label', `${item.name}, ${item.count}`)
-        button.title = item.name
-        button.style.setProperty('--block', `url(${item.icon})`)
-        const countEl = Object.assign(document.createElement('b'), { textContent: String(item.count) })
-        button.append(document.createElement('i'), countEl)
-        li.append(button)
-        hotbarBtns.push(button)
-        hotbarCounts.push(countEl)
-        return li
-      })
-    )
+    if (hoverEl.dataset.recipe) {
+      const index = Number(hoverEl.dataset.recipe)
+      const { out } = recipes[index]
+      countHave()
+      const lines = needs[index].map(([type, need]): [string, boolean] => [`${need.count} × ${need.name}`, (have.get(type) ?? 0) < need.count])
+      if (recipeState(index) === 'table') lines.push(['Necesita la mesa de trabajo', true])
+      return showTip(out.count > 1 ? `${out.name} ×${out.count}` : out.name, lines)
+    }
+    const item = inventory?.cursor ? null : itemAt(Number(hoverEl.dataset.slot ?? -1))
+    if (item) showTip(item.name)
+    else tipEl.hidden = true
+  }
+
+  const paintCraft = () => {
+    if (!inventory || craftBox.hidden) return
+    const { size, cursor } = inventory
+    if (inventory.grid.some((item, i) => item && inGrid(i, size))) ghost = -1
+    const shadow = ghost >= 0 ? recipes[ghost].cells : null
+    for (const [id, el] of slotEls) {
+      const item = itemAt(id)
+      const cell = id - 36
+      const isGrid = cell >= 0 && id < OUT
+      if (isGrid) el.hidden = !inGrid(cell, size)
+      const fake = !item && isGrid ? shadow?.[cell] : null
+      paintItem(el, item ?? (fake ? { icon: fake.icon, count: 1 } : null))
+      el.classList.toggle('is-ghost', !!fake)
+      el.setAttribute('aria-label', item ? `${item.name}, ${item.count}` : id === OUT ? 'Resultado vacío' : 'Casilla vacía')
+    }
+    craftGrid.style.setProperty('--size', String(size))
+    cursorEl.hidden = !cursor
+    if (cursor) paintItem(cursorEl, cursor)
+    paintBook()
+    syncTip()
+  }
+
+  const pick = (id: number, button: 0 | 1, at: number) => {
+    if (!factory || !inventory) return
+    const empty = !inventory.cursor
+    if (id === OUT && inventory.output) audio.play('craft')
+    factory.inventory.click(id, button)
+    lastPick = { id: empty && inventory.cursor ? id : -1, at }
+  }
+  const slotKey = (id: number, shift: boolean) => {
+    if (!shift) return pick(id, 0, performance.now())
+    if (id === OUT && inventory?.output) audio.play('craft')
+    factory?.inventory.shift(id)
+  }
+  const useRecipe = (index: number, max: boolean) => {
+    const recipe = recipes[index]
+    if (!recipe || !factory || !inventory) return
+    if (recipe.table && inventory.size !== 3) {
+      craftStatus.textContent = 'Esta receta es de 3 × 3: necesitas la mesa de trabajo'
+      return
+    }
+    ghost = index
+    if (factory.inventory.fill(index, max)) craftStatus.textContent = ''
+    else {
+      countHave()
+      const lack = missing(index).map(([type, need]) => `${need.count - (have.get(type) ?? 0)} × ${need.name}`)
+      craftStatus.textContent = lack.length ? `Te falta: ${lack.join(', ')}` : 'No cabe lo que hay en la rejilla'
+    }
+    paintCraft()
+  }
+
+  const openCraft = (size: 2 | 3) => {
+    if (!factory || stageDay) return
+    buildBook()
+    craftTitle.textContent = size === 3 ? 'Mesa de trabajo' : 'Inventario'
+    craftStatus.textContent = ''
+    ghost = -1
+    lastPick.id = -1
+    craftBox.hidden = false
+    root.classList.add('has-craft')
+    book.hidden = bookPrefs.open === false
+    bookToggle.setAttribute('aria-pressed', String(!book.hidden))
+    closeEmotes()
+    setPaused(true)
+    factory.release()
+    paintCraft()
+    craftBox.focus({ preventScroll: true })
+  }
+  const clearDrag = () => {
+    drag = null
+    for (const el of craftBox.querySelectorAll('.is-drag')) el.classList.remove('is-drag')
+  }
+  const closeCraft = () => {
+    if (craftBox.hidden) return
+    craftBox.hidden = true
+    root.classList.remove('has-craft')
+    window.clearTimeout(longTimer)
+    clearDrag()
+    press = null
+    hoverEl = null
+    tipEl.hidden = true
+    cursorEl.hidden = true
+    factory?.inventory.close()
+  }
+
+  // Ratón: izquierdo coge o deja todo, derecho la mitad o uno, Mayús mueve, doble clic junta y arrastrar reparte.
+  // Táctil: tocar es el clic izquierdo y mantener, el derecho
+  const slotAt = (x: number, y: number) => {
+    const el = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-slot]')
+    return el && craftBox.contains(el) ? Number(el.dataset.slot) : -1
+  }
+  const placeCursor = (event: PointerEvent) => {
+    const lift = event.pointerType === 'mouse' ? 0 : 44
+    cursorEl.style.translate = `${event.clientX}px ${event.clientY - lift}px`
+    if (tipEl.hidden) return
+    const width = tipEl.offsetWidth
+    const x = event.clientX + 16 + width > innerWidth ? event.clientX - 16 - width : event.clientX + 16
+    tipEl.style.translate = `${Math.max(4, x)}px ${Math.max(4, event.clientY - 30)}px`
+  }
+  craftBox.addEventListener('contextmenu', (event) => event.preventDefault())
+  craftBox.addEventListener('pointerover', (event) => {
+    if (event.pointerType !== 'mouse') return
+    hoverEl = (event.target as HTMLElement).closest<HTMLElement>('[data-slot], [data-recipe]')
+    syncTip()
+  })
+  craftBox.addEventListener('pointerleave', () => {
+    hoverEl = null
+    syncTip()
+  })
+  craftBox.addEventListener('pointerdown', (event) => {
+    const el = (event.target as HTMLElement).closest<HTMLElement>('[data-slot]')
+    if (!el || !factory || !inventory || (event.button !== 0 && event.button !== 2)) return
+    event.preventDefault()
+    window.clearTimeout(longTimer)
+    const id = Number(el.dataset.slot)
+    const button = event.button === 2 ? 1 : 0
+    const mouse = event.pointerType === 'mouse'
+    placeCursor(event)
+    if (!mouse) craftStatus.textContent = itemAt(id)?.name ?? ''
+    if (event.shiftKey) return slotKey(id, true)
+    if (mouse && !button && inventory.cursor && lastPick.id === id && event.timeStamp - lastPick.at < 300) {
+      lastPick.id = -1
+      return factory.inventory.collect()
+    }
+    if (inventory.cursor && id !== OUT) {
+      drag = { ids: [id], button, pointer: event.pointerId }
+      el.classList.add('is-drag')
+      if (mouse) return
+      longTimer = window.setTimeout(() => {
+        if (drag?.ids.length !== 1) return
+        drag.button = 1
+        buzz(12)
+      }, 380)
+      return
+    }
+    if (mouse) return pick(id, button, event.timeStamp)
+    press = { id, pointer: event.pointerId }
+    longTimer = window.setTimeout(() => {
+      if (press?.id !== id) return
+      press = null
+      buzz(12)
+      pick(id, 1, performance.now())
+    }, 380)
+  })
+  window.addEventListener('pointermove', (event) => {
+    if (craftBox.hidden) return
+    placeCursor(event)
+    if (drag?.pointer === event.pointerId) {
+      const id = slotAt(event.clientX, event.clientY)
+      const item = itemAt(id)
+      if (id < 0 || id === OUT || drag.ids.includes(id) || (item && item.type !== inventory?.cursor?.type)) return
+      drag.ids.push(id)
+      slotEls.get(id)?.classList.add('is-drag')
+      window.clearTimeout(longTimer)
+    } else if (press?.pointer === event.pointerId && slotAt(event.clientX, event.clientY) !== press.id) {
+      press = null
+      window.clearTimeout(longTimer)
+    }
+  })
+  const endPointer = (event: PointerEvent) => {
+    if (drag?.pointer === event.pointerId) {
+      window.clearTimeout(longTimer)
+      const { ids, button } = drag
+      clearDrag()
+      if (event.type === 'pointercancel' || !factory) return
+      if (ids.length > 1) factory.inventory.spread(ids, button)
+      else factory.inventory.click(ids[0], button)
+      lastPick.id = -1
+    } else if (press?.pointer === event.pointerId) {
+      window.clearTimeout(longTimer)
+      const { id } = press
+      press = null
+      if (event.type !== 'pointercancel') pick(id, 0, event.timeStamp)
+    }
+  }
+  window.addEventListener('pointerup', endPointer)
+  window.addEventListener('pointercancel', endPointer)
+  // E y Escape cierran antes de que el motor vea la tecla; con el ratón encima, 1-9 cambia la casilla por la de la barra
+  window.addEventListener(
+    'keydown',
+    (event) => {
+      if (craftBox.hidden) return
+      if (event.code === 'KeyE' || event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        if (event.repeat) return
+        closeCraft()
+        if (event.code === 'KeyE') resume()
+        else if (touch) setPaused(false)
+        return
+      }
+      const digit = /^Digit([1-9])$/.exec(event.code)
+      const el = hoverEl ?? (document.activeElement as HTMLElement | null)
+      if (digit && el?.dataset.slot) factory?.inventory.swap(Number(el.dataset.slot), Number(digit[1]) - 1)
+    },
+    true
+  )
+
+  let barSelected = -1
+  let barType = -1
+  let barTimer = 0
+  const onInventory = (view: InventoryView) => {
+    inventory = view
+    barEls.forEach((el, i) => {
+      const item = view.slots[i]
+      paintItem(el, item)
+      el.setAttribute('aria-pressed', String(i === view.selected))
+      el.setAttribute('aria-label', `${i + 1}: ${item ? `${item.name}, ${item.count}` : 'vacía'}`)
+      el.title = item?.name ?? ''
+    })
+    const held = view.slots[view.selected]
+    const type = held?.type ?? -1
+    if (barSelected >= 0 && held && (view.selected !== barSelected || type !== barType)) {
+      barName.textContent = held.name
+      barName.classList.add('is-visible')
+      window.clearTimeout(barTimer)
+      barTimer = window.setTimeout(() => barName.classList.remove('is-visible'), 1600)
+    }
+    barSelected = view.selected
+    barType = type
+    paintCraft()
   }
 
   const onCoins = (count: number, total: number, picked: boolean) => {
@@ -2884,6 +3754,41 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     }, 400)
   }
 
+  const ringCallEl = $('[data-ring-call]')
+  const ringCall = (text: string) => {
+    ringCallEl.textContent = text
+    ringCallEl.classList.remove('is-on')
+    void ringCallEl.offsetWidth
+    ringCallEl.classList.add('is-on')
+  }
+  const showRing = (lit: boolean) => {
+    root.classList.add('in-ring')
+    root.classList.toggle('is-dark', !lit)
+    if (!lit) {
+      audio.hush()
+      audio.play('blackout')
+      buzz(80)
+      return
+    }
+    audio.play('lights')
+    audio.setTrack('boss', stageDay + 1)
+    actionButton.textContent = 'Puño'
+    specialButton.textContent = 'Gancho'
+    $('[data-jump]').textContent = 'Guardia'
+    $('[data-card-day]').textContent = 'Segundo asalto'
+    $('[data-card-title]').textContent = 'La Velada en Sevilla'
+    $('[data-card-intro]').textContent = touch
+      ? 'Desliza a un lado para esquivar y abajo (o Guardia) para cubrirte. Mira arriba o abajo para pegar a la cara o al cuerpo, donde no tenga los guantes. El Gancho rompe su guardia.'
+      : 'A y D esquivan; S o Espacio, guardia. Clic pega y clic derecho (o Q) lanza el gancho, que rompe su guardia. Apunta a la cara o al cuerpo, donde no tenga los guantes.'
+    card.classList.add('is-visible')
+    clearTimeout(cardTimer)
+    cardTimer = window.setTimeout(() => card.classList.remove('is-visible'), 7000)
+  }
+  const leaveRing = () => {
+    root.classList.remove('in-ring', 'is-dark')
+    $('[data-jump]').textContent = 'Saltar'
+  }
+
   const onStage = (event: StageEvent) => {
     if (event.type === 'warp') {
       closeIris()
@@ -2899,6 +3804,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
       showResult(false)
       root.classList.add('in-stage')
       root.classList.toggle('is-flying', event.kind === 'ships')
+      leaveRing()
       openIris()
       audio.setTrack(event.boss ? 'boss' : 'stage', event.day)
       specialButton.textContent = event.weapon === 'ship' ? 'Bomba' : event.weapon === 'snow' ? 'Bola XL' : 'Giro'
@@ -2942,12 +3848,15 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
           offerLevelUp(() => openPrize(day))
         })
       }, VICTORY_MS)
-    } else if (event.type === 'special') {
+    } else if (event.type === 'ring') showRing(event.lit)
+    else if (event.type === 'call') ringCall(event.text)
+    else if (event.type === 'special') {
       specialButton.classList.add('is-cooling')
       window.setTimeout(() => specialButton.classList.remove('is-cooling'), 2500)
     } else if (event.type === 'exit') {
       stageDay = 0
       root.classList.remove('in-stage', 'is-flying')
+      leaveRing()
       card.classList.remove('is-visible')
       syncActionLabel()
       audio.setTrack('hub')
@@ -2961,11 +3870,30 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     const target = (event.target as HTMLElement).closest<HTMLElement>('button')
     if (!target) return
     const data = target.dataset
+    // Las casillas responden al puntero al pulsar; aquí solo llegan el teclado y el mando
+    if (data.slot) {
+      if (!event.detail) slotKey(Number(data.slot), event.shiftKey)
+      return
+    }
     audio.start()
     audio.play('click')
-    if (data.block) {
-      factory?.pick(Number(data.block))
-      if (touch) setPlacing(true)
+    if (data.bar) {
+      factory?.select(Number(data.bar))
+      if (touch && inventory?.slots[Number(data.bar)]) setPlacing(true)
+    } else if (data.recipe) useRecipe(Number(data.recipe), event.shiftKey)
+    else if (data.bookGroup !== undefined) {
+      bookPrefs.group = data.bookGroup
+      saveBook()
+      paintBook()
+    } else if ('bookOnly' in data) {
+      bookPrefs.only = !bookPrefs.only
+      saveBook()
+      paintBook()
+    } else if ('bookToggle' in data) setBook(!!book.hidden)
+    else if ('craftOpen' in data) factory?.openInventory()
+    else if ('craftClose' in data) {
+      closeCraft()
+      resume()
     } else if ('play' in data) {
       immersive()
       resume()
@@ -2982,7 +3910,11 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
       const day = Number(data.door)
       immersive()
       resume()
-      behindIris(() => factory?.goToDoor(day))
+      behindIris(() => {
+        const state = stateOf(day)
+        if (state === 'unlocked' || state === 'today') openDoor(day)
+        factory?.goToDoor(day)
+      })
     } else if (data.stat) raise(data.stat as StatId)
     else if ('levelup' in data) offerLevelUp(() => {})
     else if ('mode' in data) setPlacing(!placing)
@@ -3333,6 +4265,17 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     resume()
   })
 
+  // F1 oculta el HUD. Con el ratón capturado, Ctrl es correr: se frenan sus atajos y se avisa antes de cerrar la pestaña
+  window.addEventListener('keydown', (event) => {
+    if (event.code === 'F1') {
+      event.preventDefault()
+      if (root.classList.contains('is-playing')) root.classList.toggle('no-hud')
+    } else if (document.pointerLockElement && event.ctrlKey && /^(Key[ADEQS]|Space)$/.test(event.code)) event.preventDefault()
+  })
+  window.addEventListener('beforeunload', (event) => {
+    if (document.pointerLockElement) event.preventDefault()
+  })
+
   window.addEventListener('keydown', (event) => {
     if (event.repeat || stageDay || !roomModal.hidden || !prizeBox.hidden || root.classList.contains('is-paused')) return
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return
@@ -3443,6 +4386,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
         onDoor,
         onSecret,
         onInventory,
+        onCrafting: openCraft,
         onCoins,
         onStage,
         onLock: (locked) => {
@@ -3532,5 +4476,103 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
         'Tu dispositivo no puede mostrar la fábrica en 3D. Abre las casillas desde el calendario de la portada.'
     }
   }
+  // Mando de Xbox, PlayStation o genérico: aparece al pulsar cualquier botón y manda hasta que se toca teclado o pantalla
+  const startBox = $('.start')
+  const PAD_NAMES: Record<PadFamily, string> = { xbox: 'Xbox', playstation: 'PlayStation', generic: 'PC' }
+  let padRun = false
+  let padFire = false
+  let padAlt = false
+  const setPadMode = (value: boolean) => {
+    if (usingPad === value) return
+    usingPad = value
+    root.classList.toggle('is-pad', value)
+    if (!value) factory?.setPad(0, 0, 0, 0, false)
+  }
+  window.addEventListener('keydown', () => setPadMode(false), true)
+  window.addEventListener('pointerdown', () => setPadMode(false), true)
+  const pauseGame = () => {
+    $('[data-start-title]').textContent = 'Pausa'
+    setPaused(true)
+    factory?.release()
+  }
+  const padScope = () => {
+    for (const box of [craftBox, roomModal, prizeBox, levelup, result]) if (!box.hidden) return box
+    return root.classList.contains('is-paused') ? startBox : null
+  }
+  const padBack = (scope: HTMLElement) => {
+    if (scope === roomModal) return closeRoomModal()
+    if (scope === craftBox) closeCraft()
+    else if (scope === prizeBox) closePrize()
+    else return
+    resume()
+  }
+  const padMenu = (scope: HTMLElement, pad: PadFrame) => {
+    padFire = padAlt = false
+    if (pad.nav) moveFocus(scope, pad.nav[0], pad.nav[1])
+    if (pad.pressed(PAD.A)) {
+      const items = focusables(scope)
+      const current = document.activeElement as HTMLElement | null
+      const main = items.find((el) => el.classList.contains('pixel-btn--main'))
+      if (current && items.includes(current)) current.click()
+      else if (main) main.click()
+      else items[0]?.focus()
+    }
+    if (pad.pressed(PAD.B)) padBack(scope)
+    if (pad.pressed(PAD.START)) {
+      if (scope === startBox) $('[data-play]').click()
+      else padBack(scope)
+    }
+  }
+  const padPlay = (game: Factory, pad: PadFrame) => {
+    if (pad.pressed(PAD.START)) return pauseGame()
+    if (Math.hypot(pad.move.x, pad.move.y) < 0.3) padRun = false
+    else if (pad.pressed(PAD.L3)) padRun = true
+    game.setPad(pad.move.x, pad.move.y, pad.look.x, pad.look.y, padRun)
+    if (pad.pressed(PAD.A)) game.jump(true)
+    else if (pad.released(PAD.A)) game.jump(false)
+    const fire = pad.held(PAD.RT) || pad.held(PAD.X)
+    if (fire !== padFire) {
+      padFire = fire
+      game.action(fire)
+    }
+    const alt = pad.held(PAD.LT) || pad.held(PAD.B)
+    if (alt !== padAlt) {
+      padAlt = alt
+      if (!stageDay) game.place(alt)
+      else if (alt) game.special()
+    }
+    if (pad.pressed(PAD.Y)) game.cycleView()
+    if (stageDay) return
+    if (pad.pressed(PAD.BACK)) return game.openInventory()
+    const shift = (pad.pressed(PAD.RB) ? 1 : 0) - (pad.pressed(PAD.LB) ? 1 : 0)
+    if (shift) game.scrollHotbar(shift)
+    if (pad.pressed(PAD.UP)) triggerEmote('wave')
+    else if (pad.pressed(PAD.RIGHT)) triggerEmote('dance')
+    else if (pad.pressed(PAD.DOWN)) triggerEmote('celebrate')
+    else if (pad.pressed(PAD.LEFT)) triggerEmote('gg')
+  }
+  const gamepad = createGamepad({
+    onChange(family, id) {
+      if (!family) {
+        if (usingPad && root.classList.contains('is-playing')) pauseGame()
+        setPadMode(false)
+        return say('Mando desconectado')
+      }
+      const labels = padLabels(family, id)
+      for (const key of root.querySelectorAll<HTMLElement>('[data-pad-key]')) {
+        key.textContent = labels[key.dataset.padKey as keyof typeof labels] ?? key.textContent
+        key.classList.toggle('is-glyph', /^[✕○□△]$/.test(key.textContent))
+      }
+      say(`Mando de ${PAD_NAMES[family]} conectado`)
+    },
+    onFrame(pad) {
+      if (pad.active) setPadMode(true)
+      if (!usingPad || !factory || !root.classList.contains('is-ready')) return
+      const scope = padScope()
+      if (scope) padMenu(scope, pad)
+      else padPlay(factory, pad)
+    },
+  })
+
   boot()
 </script>

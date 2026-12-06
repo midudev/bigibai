@@ -69,6 +69,9 @@ export const TILE_OF: Record<number, number> = {
   [B.PLASTER]: TILE.SOFT,
   [B.TIMBER]: TILE.PLANKS,
   [B.WINDOW]: TILE.LAMP,
+  [B.TURRON]: TILE.BRICK,
+  [B.STAR]: TILE.LAMP,
+  [B.BAUBLE]: TILE.GLASS,
 }
 
 // Bloques que se cubren de nieve cuando nada los tapa por encima
@@ -76,10 +79,12 @@ export const SNOWY = new Uint8Array(64)
 for (const t of [
   B.STEEL, B.STEEL_LIGHT, B.STEEL_DARK, B.PIPE, B.PIPE_BLUE, B.CHOC, B.CHOC_LIGHT, B.GOLD, B.RED, B.GREEN, B.CREAM,
   B.WOOD, B.PURPLE, B.VAT, B.BRICK, B.STONE, B.DARK_STONE, B.ROOF_RED, B.ROOF_BLUE, B.GLASS, B.ICE, B.CANDY, B.GINGER,
-  B.COAL, B.PINK, B.FRAME, B.FRAME_WOOD, B.FRAME_STONE, B.FRAME_GOLD, B.FRAME_CANDY, B.PLASTER, B.TIMBER,
+  B.COAL, B.PINK, B.FRAME, B.FRAME_WOOD, B.FRAME_STONE, B.FRAME_GOLD, B.FRAME_CANDY, B.PLASTER, B.TIMBER, B.TURRON,
 ]) SNOWY[t] = 1
 
-export const isOpaque = (t: number) => t !== B.AIR && t !== B.LIQUID && t !== B.DOOR_CELL
+// La mesa y las puertas del jugador se dibujan aparte, como modelos
+export const isOpaque = (t: number) =>
+  t !== B.AIR && t !== B.LIQUID && t !== B.DOOR_CELL && t !== B.BENCH && t !== B.DOOR && t !== B.DOOR_OPEN
 export const OPAQUE = new Uint8Array(64)
 export const GLOW = new Uint8Array(64)
 for (let t = 1; t < 64; t++) {
