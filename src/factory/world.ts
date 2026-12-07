@@ -1247,7 +1247,8 @@ export function generate() {
     }
     return false
   }
-  const supplies: number[] = []
+  // Muebles que trae el mundo, por celda y hacia dónde mira quien los usa
+  const furniture: number[] = []
   for (const isle of BUILD_ISLES) {
     const land = new Uint8Array(W * D)
     const isLand = (x: number, z: number) => x >= 0 && z >= 0 && x < W && z < D && land[x | (z << 7)] === 1
@@ -1302,7 +1303,7 @@ export function generate() {
     const facing = FACING.findIndex(([fx, fz]) => fx === -dx && fz === -dz)
     for (let k = -1; k <= 1; k++) {
       set(cx + px * k, G, cz + pz * k, B.SUPPLY)
-      supplies.push(at(cx + px * k, G, cz + pz * k), facing)
+      furniture.push(at(cx + px * k, G, cz + pz * k), facing)
     }
     for (let j = -1; j <= 1; j++) {
       for (let k = -2; k <= 2; k++) {
@@ -1320,6 +1321,9 @@ export function generate() {
 
   const spawn = { x: 64.5, y: G, z: 117.5, yaw: 0 }
   fill(64, G, 117, 64, G + 1, 117, B.AIR)
+  // Mesa de trabajo junto al camino donde se aparece, para fabricar desde el principio
+  set(67, G, 115, B.BENCH)
+  furniture.push(at(67, G, 115), 1)
   // Sitios que el motor necesita conocer: secretos y el centro que rodea el avión
   const spots = {
     center: [C, 0, C] as Vec3,
@@ -1368,7 +1372,7 @@ export function generate() {
   // Ruedas del tren: x del eje, altura del buje y cara trasera de los vagones
   const wheels: Vec3[] = [76.5, 82.5, 85.5, 91.5, 98.5, 100.5].map((x) => [x, G + 0.42, 97])
 
-  return { blocks, doors, coins, relics, spawn, spots, lights, wheels, supplies }
+  return { blocks, doors, coins, relics, spawn, spots, lights, wheels, furniture }
 }
 
 const flat = { jitter: 0 }

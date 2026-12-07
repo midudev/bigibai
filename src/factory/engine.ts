@@ -754,12 +754,15 @@ export async function createFactory(opts: FactoryOptions) {
   const MAX_DOORS = 96
   const MAX_FURNITURE = 64
   const playerDoors = new Map<number, { facing: number; hinge: number }>()
-  // Muebles por celda con su orientación; los almacenes vienen con el mundo
+  // Muebles por celda con su orientación; los almacenes y la mesa del inicio vienen con el mundo
   const furniture = new Map<number, number>()
   const chests = new Map<number, Slot[]>()
   const validItem = (type: number) => !!BLOCKS[type] && !BLOCKS[type].fixed && type !== B.DOOR_OPEN
   const emptyChest = () => new Array<Slot>(BOX_SLOTS).fill(null)
-  for (let i = 0; i + 1 < world.supplies.length; i += 2) furniture.set(world.supplies[i], world.supplies[i + 1])
+  for (let i = 0; i + 1 < world.furniture.length; i += 2) {
+    const index = world.furniture[i]
+    if (hubBlocks[index] === original[index]) furniture.set(index, world.furniture[i + 1])
+  }
   const savedFacing = new Map<number, number>()
   const savedFurniture = Array.isArray(save?.furniture) ? save.furniture : []
   for (let i = 0; i + 1 < savedFurniture.length; i += 2) {
@@ -2603,6 +2606,39 @@ export async function createFactory(opts: FactoryOptions) {
   const startDoor = doorNear(pos.x, pos.y, pos.z)
   if (startDoor) faceDoor(startDoor)
   if (hits(pos.x, pos.y, pos.z)) respawn()
+  // Hay algo bajo los pies antes del vacío
+  const overGround = (x: number, y: number, z: number) => {
+    for (let iz = Math.floor(z - HALF); iz <= Math.floor(z + HALF); iz++) {
+      for (let ix = Math.floor(x - HALF); ix <= Math.floor(x + HALF); ix++) {
+        for (let iy = Math.min(Math.floor(y), H - 1); iy >= 0; iy--) if (isSolid(get(ix, iy, iz))) return true
+      }
+    }
+    return false
+  }
+  // Si se arranca en caída libre, se aparece en el suelo más cercano o, si no hay, en el inicio
+  if (!overGround(pos.x, pos.y, pos.z)) {
+    let best: [number, number, number] | null = null
+    let bestDist = Infinity
+    const R = 8
+    for (let dz = -R; dz <= R; dz++) {
+      for (let dx = -R; dx <= R; dx++) {
+        if (dx * dx + dz * dz > R * R) continue
+        const x = Math.floor(pos.x) + dx + 0.5
+        const z = Math.floor(pos.z) + dz + 0.5
+        for (let y = 1; y < H - 1; y++) {
+          const dist = dx * dx + dz * dz + (y - pos.y) ** 2
+          if (dist >= bestDist || !isSolid(get(Math.floor(x), y - 1, Math.floor(z)))) continue
+          if (get(Math.floor(x), y, Math.floor(z)) === B.LIQUID || hits(x, y, z)) continue
+          best = [x, y, z]
+          bestDist = dist
+        }
+      }
+    }
+    if (best) {
+      pos.set(...best)
+      vel.set(0, 0, 0)
+    } else respawn()
+  }
 
   // Guardado automático: dentro de una fase se conserva el sitio de la fábrica
   // y cerca de una puerta se aparta al jugador para no reentrar al recargar
@@ -2617,7 +2653,7 @@ export async function createFactory(opts: FactoryOptions) {
       if (near) {
         const [x, y, z] = doorOut(near)
         spot.splice(0, 5, x, y, z, near.angle, 0)
-      } else {
+      } else if (overGround(pos.x, pos.y, pos.z)) {
         spot.splice(0, 5, pos.x, pos.y, pos.z, yaw, pitch)
       }
     }
@@ -3027,9 +3063,9 @@ export async function createFactory(opts: FactoryOptions) {
   }
   // Cajones del almacén, para avisar la primera vez que se llega a una zona de obras
   const supplyAt: [number, number][] = []
-  for (let i = 0; i < world.supplies.length; i += 2) {
-    const index = world.supplies[i]
-    supplyAt.push([(index & 127) + 0.5, ((index >> 7) & 127) + 0.5])
+  for (let i = 0; i < world.furniture.length; i += 2) {
+    const index = world.furniture[i]
+    if (original[index] === B.SUPPLY) supplyAt.push([(index & 127) + 0.5, ((index >> 7) & 127) + 0.5])
   }
   let supplySeen = false
   const triggerOnce = (id: SecretId) => {
@@ -3226,8 +3262,9 @@ export async function createFactory(opts: FactoryOptions) {
       setHand()
       return emitInventory()
     }
-    if (BLOCKS[hit.type].fixed) return
     const index = at(hit.x, hit.y, hit.z)
+    // Los muebles que trae el mundo, como la mesa del inicio, no se rompen
+    if (BLOCKS[hit.type].fixed || (isFurniture(hit.type) && original[index] === hit.type)) return
     if (hit.type === B.CHEST && !emptyChestInto(index)) return
     const above = doorLower(at(hit.x, hit.y + 1, hit.z))
     if (above === at(hit.x, hit.y + 1, hit.z)) breakDoor(above)
