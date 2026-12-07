@@ -7,6 +7,7 @@ export type BossId =
   | 'train' | 'ghost' | 'pinata' | 'robot' | 'disco' | 'clock' | 'keeper' | 'king'
 export type CritterId = 'hamster' | 'ginger' | 'mimic'
 export type CritterMode = 'wander' | 'chase' | 'mimic'
+export type Cookie = 'plain' | 'choc' | 'hot' | 'jumper' | 'big' | 'crumb'
 export type Weapon = 'sword' | 'snow' | 'ship'
 type Vec3 = [number, number, number]
 
@@ -85,7 +86,9 @@ export interface StageDef {
   crumbles: CrumbleTile[]
   crates: BreakCrate[]
   coins: Vec3[]
-  critters: { x: number; y: number; z: number; range: number; delay?: number }[]
+  critters: { x: number; y: number; z: number; range: number; delay?: number; cookie?: Cookie; wave?: number }[]
+  // Salida de cada horno de la rebelión de las galletas
+  ovens: [number, number][]
   arena: { x: number; y: number; z: number; r: number } | null
   rise: { from: number; speed: number } | null
   // Pasillo recto hacia -z: escalera de canicas o pista del directo
@@ -144,8 +147,8 @@ const PLAN: Plan[] = [
     look: [B.CREAM, B.VAT, B.RED],
   },
   {
-    kind: 'horde', title: 'La rebelión de las galletas', weapon: 'sword', hearts: 5, hour: 16,
-    intro: 'Las galletas de jengibre se han escapado del horno. Que no quede ni una.',
+    kind: 'horde', title: 'La rebelión de las galletas', weapon: 'sword', hearts: 6, hour: 16,
+    intro: 'Dos hornadas de galletas rebeldes y luego el Galletón. Que no quede ni una.',
     critter: { model: 'ginger', mode: 'chase', hex: 0xb5733a },
     look: [B.CREAM, B.CHOC_LIGHT, B.WOOD],
   },
@@ -287,6 +290,7 @@ export function buildStage(day: number): StageDef {
     crates: [],
     coins: [],
     critters: [],
+    ovens: [],
     arena: null,
     rise: null,
     lane: null,
@@ -698,13 +702,44 @@ export function buildStage(day: number): StageDef {
       return [48 + Math.cos(a) * d, 48 + Math.sin(a) * d]
     }
     if (kind === 'horde') {
-      // Tres hornadas de galletas que salen del borde
-      for (let wave = 0; wave < 3; wave++) {
-        for (let i = 0; i < 5 + wave + Math.round(level * 4); i++) {
-          const [x, z] = spot(r - 3, r - 2)
-          def.critters.push({ x, y: 8, z, range: 0, delay: 2 + wave * 13 + i * 0.5 })
+      // Un horno encastrado en el muro de cada punto cardinal
+      for (const [ux, uz] of [[0, -1], [1, 0], [-1, 0], [0, 1]]) {
+        const cell = (k: number, t: number): [number, number] => [47.5 + ux * (k + 0.5) - uz * (t + 0.5), 47.5 + uz * (k + 0.5) + ux * (t + 0.5)]
+        for (let k = r; k <= r + 3; k++) {
+          for (let t = -3; t <= 2; t++) {
+            const [x, z] = cell(k, t)
+            fill(x, 8, z, x, 12, z, B.BRICK)
+            set(x, 13, z, k === r ? B.GOLD : B.DARK_STONE)
+          }
         }
+        for (let t = -2; t <= 1; t++) {
+          const [x, z] = cell(r, t)
+          fill(x, 8, z, x, 9, z, B.AIR)
+          const [gx, gz] = cell(r + 1, t)
+          fill(gx, 8, gz, gx, 9, gz, B.COAL)
+        }
+        const [cx, cz] = cell(r + 2, 1)
+        fill(cx, 14, cz, cx, 16, cz, B.STEEL_DARK)
+        def.ovens.push([48 + ux * (r - 2.5), 48 + uz * (r - 2.5)])
       }
+      // Dos hornadas (normales; luego de chocolate, picantes y saltarinas) y el Galletón que se parte en migas
+      const extra = Math.round(level * 4)
+      const waves: [Cookie, number][][] = [
+        [['plain', 5 + extra]],
+        [['plain', 2 + extra], ['choc', 2], ['hot', 2], ['jumper', 2]],
+        [['big', 1], ['hot', 1], ['jumper', extra], ['crumb', 6]],
+      ]
+      waves.forEach((list, wave) => {
+        let n = 0
+        for (const [cookie, count] of list) {
+          for (let i = 0; i < count; i++, n++) {
+            // La primera hornada no sale por el horno de detrás
+            const [ox, oz] = def.ovens[wave === 0 ? n % 3 : cookie === 'big' ? 0 : n % 4]
+            const jitter = (rand() - 0.5) * 2
+            def.critters.push({ x: ox + jitter, y: 8, z: oz + jitter, range: 0, delay: cookie === 'big' ? 1.2 : 0.4 + n * 0.55, cookie, wave })
+          }
+        }
+      })
     }
     if (kind === 'rain') {
       for (let i = 0; i < 14; i++) {

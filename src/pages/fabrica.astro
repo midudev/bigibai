@@ -314,23 +314,60 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
           <button type="button" class="pixel-btn" data-reset>Reiniciar</button>
           <button type="button" class="pixel-btn" data-leave>Abandonar</button>
         </div>
-        <ul class="controls controls-desktop">
-          <li><kbd>WASD</kbd> moverte · <kbd>Espacio</kbd> saltar · <kbd>Ctrl</kbd> o doble <kbd>W</kbd> correr · <kbd>Mayús</kbd> agacharte</li>
-          <li><kbd>Clic</kbd> picar · <kbd>Clic derecho</kbd> poner o usar · <kbd>Clic central</kbd> copiar bloque</li>
-          <li><kbd>Rueda</kbd> o <kbd>1-9</kbd> barra · <kbd>E</kbd> inventario · <kbd>F5</kbd> cámara · <kbd>F1</kbd> ocultar HUD</li>
-          <li><kbd>Z/X/C/G</kbd> emotes · En las fases, <kbd>Clic derecho</kbd> especial</li>
-        </ul>
-        <ul class="controls controls-touch">
-          <li>Izquierda: andar · Derecha: mirar</li>
-          <li>Toca bloques o puertas · Mantén Atacar para apuntar y disparar</li>
-          <li>Cofre: inventario y recetas · En modo Poner, toca la mesa de trabajo para usarla</li>
-        </ul>
-        <ul class="controls controls-pad">
-          <li>Palanca izquierda: andar · <kbd data-pad-key="L3">LS</kbd> correr · Palanca derecha: mirar</li>
-          <li><kbd data-pad-key="A">A</kbd> saltar · <kbd data-pad-key="RT">RT</kbd> acción · <kbd data-pad-key="LT">LT</kbd> poner o especial</li>
-          <li><kbd data-pad-key="LB">LB</kbd> <kbd data-pad-key="RB">RB</kbd> barra · <kbd data-pad-key="Y">Y</kbd> cámara · Cruceta: emotes</li>
-          <li><kbd data-pad-key="BACK">View</kbd> inventario · <kbd data-pad-key="START">Menu</kbd> pausa · <kbd data-pad-key="B">B</kbd> volver</li>
-        </ul>
+        <button type="button" class="keys-toggle" data-keys aria-expanded="false" aria-controls="keys">
+          <i aria-hidden="true">?</i>Controles
+        </button>
+        <div class="keys" id="keys" hidden>
+          <div class="controls controls-desktop">
+            <dl>
+              <dt><kbd>WASD</kbd></dt><dd>moverte</dd>
+              <dt><kbd>Espacio</kbd></dt><dd>saltar</dd>
+              <dt><kbd>Ctrl</kbd></dt><dd>correr</dd>
+              <dt><kbd>Mayús</kbd></dt><dd>agacharte</dd>
+              <dt><kbd>F5</kbd></dt><dd>cámara</dd>
+              <dt><kbd>F1</kbd></dt><dd>ocultar HUD</dd>
+            </dl>
+            <dl>
+              <dt><kbd class="mouse" data-click="left"><span class="sr-only">Clic</span></kbd></dt><dd>picar</dd>
+              <dt><kbd class="mouse" data-click="right"><span class="sr-only">Clic derecho</span></kbd></dt><dd>poner o usar</dd>
+              <dt><kbd class="mouse" data-click="middle"><span class="sr-only">Clic central</span></kbd></dt><dd>copiar bloque</dd>
+              <dt><kbd>1-9</kbd></dt><dd>elegir objeto</dd>
+              <dt><kbd>E</kbd></dt><dd>inventario</dd>
+              <dt><kbd>Z X C G</kbd></dt><dd>emotes</dd>
+            </dl>
+            <p class="keys-note">
+              Doble <kbd>W</kbd> también corre · En las fases, <kbd class="mouse" data-click="right"><span class="sr-only">clic derecho</span></kbd> especial
+            </p>
+          </div>
+          <div class="controls controls-touch">
+            <dl>
+              <dt><kbd>Izquierda</kbd></dt><dd>andar</dd>
+              <dt><kbd>Derecha</kbd></dt><dd>mirar</dd>
+              <dt><kbd>Toca</kbd></dt><dd>picar o abrir</dd>
+              <dt><kbd>Atacar</kbd></dt><dd>mantén y apunta</dd>
+              <dt><kbd>Cofre</kbd></dt><dd>objetos y recetas</dd>
+              <dt><kbd>Poner + mesa</kbd></dt><dd>fabricar</dd>
+            </dl>
+          </div>
+          <div class="controls controls-pad">
+            <dl>
+              <dt><kbd>Palanca izq.</kbd></dt><dd>andar</dd>
+              <dt><kbd data-pad-key="L3">LS</kbd></dt><dd>correr</dd>
+              <dt><kbd>Palanca der.</kbd></dt><dd>mirar</dd>
+              <dt><kbd data-pad-key="A">A</kbd></dt><dd>saltar</dd>
+              <dt><kbd data-pad-key="Y">Y</kbd></dt><dd>cámara</dd>
+              <dt><kbd>Cruceta</kbd></dt><dd>emotes</dd>
+            </dl>
+            <dl>
+              <dt><kbd data-pad-key="RT">RT</kbd></dt><dd>acción</dd>
+              <dt><kbd data-pad-key="LT">LT</kbd></dt><dd>poner o especial</dd>
+              <dt><kbd data-pad-key="LB">LB</kbd> <kbd data-pad-key="RB">RB</kbd></dt><dd>elegir objeto</dd>
+              <dt><kbd data-pad-key="BACK">View</kbd></dt><dd>inventario</dd>
+              <dt><kbd data-pad-key="START">Menu</kbd></dt><dd>pausa</dd>
+              <dt><kbd data-pad-key="B">B</kbd></dt><dd>volver</dd>
+            </dl>
+          </div>
+        </div>
         <p class="build" data-build></p>
       </section>
 
@@ -649,6 +686,9 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
   }
   .stats [data-secrets] {
     color: var(--status-success);
+  }
+  .in-stage .stats {
+    display: none;
   }
   .icon {
     width: 10px;
@@ -1283,20 +1323,88 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
       grid-template-columns: repeat(6, 1fr);
     }
   }
-  .controls {
-    display: grid;
+  .keys-toggle {
+    display: inline-flex;
     gap: 8px;
-    padding: 0;
+    align-items: center;
+    min-height: 36px;
+    padding: 4px 10px;
+    border: 0;
+    background: none;
+    color: #cbd6f2;
+    font: inherit;
+    font-size: 9px;
+    cursor: pointer;
+  }
+  .keys-toggle i {
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    background: #fff;
+    color: var(--ink);
+    font-style: normal;
+  }
+  .keys-toggle:hover {
+    color: #fff;
+  }
+  .keys-toggle[aria-expanded='true'] i {
+    background: var(--brand-accent);
+  }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px 28px;
     color: #cbd6f2;
     font-size: 9px;
-    list-style: none;
+  }
+  .controls dl {
+    display: grid;
+    grid-template-columns: auto auto;
+    gap: 6px 8px;
+    align-items: center;
+    margin: 0;
+  }
+  .controls dt {
+    justify-self: end;
+  }
+  .controls dd {
+    margin: 0;
+    text-align: left;
   }
   .controls kbd {
+    display: inline-block;
     padding: 2px 5px;
     background: #fff;
     color: var(--ink);
     font: inherit;
+    line-height: 12px;
     text-shadow: none;
+    vertical-align: middle;
+  }
+  .controls kbd.mouse::before {
+    content: '';
+    display: block;
+    width: 9px;
+    height: 12px;
+    background: currentColor;
+    -webkit-mask: var(--icon) center / contain no-repeat;
+    mask: var(--icon) center / contain no-repeat;
+  }
+  .mouse[data-click='left'] {
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 12' shape-rendering='crispEdges'%3E%3Cpath d='M2 0h5v1H2zM1 1h1v1H1zM7 1h1v1H7zM0 2h1v8H0zM8 2h1v8H8zM1 10h1v1H1zM7 10h1v1H7zM2 11h5v1H2zM1 4h7v1H1zM4 1h1v3H4zM2 1h2v1H2zM1 2h3v2H1z'/%3E%3C/svg%3E");
+  }
+  .mouse[data-click='right'] {
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 12' shape-rendering='crispEdges'%3E%3Cpath d='M2 0h5v1H2zM1 1h1v1H1zM7 1h1v1H7zM0 2h1v8H0zM8 2h1v8H8zM1 10h1v1H1zM7 10h1v1H7zM2 11h5v1H2zM1 4h7v1H1zM4 1h1v3H4zM5 1h2v1H5zM5 2h3v2H5z'/%3E%3C/svg%3E");
+  }
+  .mouse[data-click='middle'] {
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 12' shape-rendering='crispEdges'%3E%3Cpath d='M2 0h5v1H2zM1 1h1v1H1zM7 1h1v1H7zM0 2h1v8H0zM8 2h1v8H8zM1 10h1v1H1zM7 10h1v1H7zM2 11h5v1H2zM1 4h7v1H1zM3 1h3v3H3z'/%3E%3C/svg%3E");
+  }
+  .keys-note {
+    flex-basis: 100%;
+    color: #8f9cc0;
+    line-height: 1.8;
   }
   .controls-touch,
   .controls-pad {
@@ -1304,7 +1412,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
   }
   /* Con mando: su leyenda, foco visible en los menús y sin controles táctiles */
   .factory.is-pad .controls-pad {
-    display: grid;
+    display: flex;
   }
   .controls-pad kbd.is-glyph {
     font: 700 12px/1 system-ui, sans-serif;
@@ -1321,7 +1429,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
       display: none;
     }
     .controls-touch {
-      display: grid;
+      display: flex;
     }
     .emotes {
       display: none;
@@ -1722,10 +1830,14 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     position: absolute;
     top: 34%;
     left: 50%;
+    width: max-content;
+    max-width: calc(100% - 24px);
     margin: 0;
     color: #fff;
-    font-size: clamp(26px, 7vw, 60px);
-    white-space: nowrap;
+    font-size: clamp(22px, 6vw, 60px);
+    line-height: 1.2;
+    text-align: center;
+    text-wrap: balance;
     text-shadow:
       4px 4px 0 #000,
       -2px -2px 0 #000;
@@ -2028,10 +2140,19 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     .stage-card {
       top: calc(max(10px, env(safe-area-inset-top)) + 108px);
       bottom: auto;
-      padding: 12px 14px;
+      gap: 6px;
+      width: min(420px, calc(100% - 32px));
+      padding: 10px 12px;
+    }
+    .stage-card [data-card-day] {
+      display: none;
     }
     .stage-card h2 {
-      font-size: 13px;
+      font-size: 12px;
+    }
+    .stage-card p {
+      font-size: 8px;
+      line-height: 1.6;
     }
     .toast {
       top: calc(max(10px, env(safe-area-inset-top)) + 52px);
@@ -2796,6 +2917,8 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
   let factory: Factory | null = null
   let toastTimer = 0
   let cardTimer = 0
+  let cardUntil = 0
+  let toastLater = 0
   let placing = false
   let stageDay = 0
   let stageStart = 0
@@ -2813,8 +2936,11 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     const badge = $('[data-points]')
     badge.hidden = !free
     badge.textContent = `+${free}`
-    $('[data-build]').textContent =
-      `Nivel ${1 + spent()} · ${STAT_IDS.map((id) => `${STAT_NAMES[id]} ${levels[id]}`).join(' · ')} · Reliquias ${relics.size}/${RELIC_COUNT}`
+    $('[data-build]').textContent = [
+      `Nivel ${1 + spent()}`,
+      ...STAT_IDS.filter((id) => levels[id]).map((id) => `${STAT_NAMES[id]} ${levels[id]}`),
+      `Reliquias ${relics.size}/${RELIC_COUNT}`,
+    ].join(' · ')
     const more = $('[data-levelup]')
     more.hidden = !free
     more.textContent = `Subir de nivel (${free})`
@@ -2871,11 +2997,24 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
   })
 
   const say = (text: string, sound?: Sfx) => {
+    // En las fases, el aviso espera a que se cierre la tarjeta para no taparse
+    const wait = cardUntil - performance.now()
+    if (wait > 0 && root.classList.contains('in-stage')) {
+      clearTimeout(toastLater)
+      toastLater = window.setTimeout(() => say(text, sound), wait + 150)
+      return
+    }
     toast.textContent = text
     toast.classList.add('is-visible')
     clearTimeout(toastTimer)
     toastTimer = window.setTimeout(() => toast.classList.remove('is-visible'), 3000)
     if (sound) audio.play(sound)
+  }
+  const showCard = (ms: number) => {
+    card.classList.add('is-visible')
+    clearTimeout(cardTimer)
+    cardUntil = performance.now() + ms
+    cardTimer = window.setTimeout(() => card.classList.remove('is-visible'), ms)
   }
 
   // A las 00:00 (hora del servidor) se abre la puerta del día sin recargar
@@ -3797,9 +3936,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     $('[data-card-intro]').textContent = touch
       ? 'Desliza a un lado para esquivar y abajo (o Guardia) para cubrirte. Mira arriba o abajo para pegar a la cara o al cuerpo, donde no tenga los guantes. El Gancho rompe su guardia.'
       : 'A y D esquivan; S o Espacio, guardia. Clic pega y clic derecho (o Q) lanza el gancho, que rompe su guardia. Apunta a la cara o al cuerpo, donde no tenga los guantes.'
-    card.classList.add('is-visible')
-    clearTimeout(cardTimer)
-    cardTimer = window.setTimeout(() => card.classList.remove('is-visible'), 7000)
+    showCard(7000)
   }
   const leaveRing = () => {
     root.classList.remove('in-ring', 'is-dark')
@@ -3829,9 +3966,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
       $('[data-card-day]').textContent = `Casilla ${event.day}`
       $('[data-card-title]').textContent = event.title
       $('[data-card-intro]').textContent = event.intro
-      card.classList.add('is-visible')
-      clearTimeout(cardTimer)
-      cardTimer = window.setTimeout(() => card.classList.remove('is-visible'), 4200)
+      showCard(4200)
     } else if (event.type === 'hud') paintHud(event.hud)
     else if (event.type === 'say') say(event.text)
     else if (event.type === 'hurt') {
@@ -3874,6 +4009,9 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
       stageDay = 0
       root.classList.remove('in-stage', 'is-flying')
       leaveRing()
+      clearTimeout(cardTimer)
+      clearTimeout(toastLater)
+      cardUntil = 0
       card.classList.remove('is-visible')
       syncActionLabel()
       audio.setTrack('hub')
@@ -3945,6 +4083,11 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
       resume()
     }
     else if ('help' in data) setPaused(true)
+    else if ('keys' in data) {
+      const open = target.getAttribute('aria-expanded') !== 'true'
+      target.setAttribute('aria-expanded', String(open))
+      $('#keys').hidden = !open
+    }
     else if ('retry' in data) {
       showResult(false)
       factory?.retryStage()

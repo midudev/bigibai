@@ -2772,6 +2772,7 @@ export async function createFactory(opts: FactoryOptions) {
     foeFlash,
     coinGeo: props.coin,
     player: { pos, vel },
+    mobile: isMobile,
     solid: (x, y, z) => isSolid(get(x, y, z)),
     hurt: (kx, kz) => damage(kx, kz),
     burst: (x, y, z, hex, amount) => {

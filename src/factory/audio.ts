@@ -36,6 +36,7 @@ export type Sfx =
   | 'lights'
   | 'craft'
   | 'latch'
+  | 'fuse'
 
 type Note = [string | 0, number]
 
@@ -107,7 +108,7 @@ export function createAudio(muted: boolean) {
   const songAt = new Map<string, number>()
   // Evita saturar el hilo de audio si un mismo efecto se dispara varias veces en el mismo frame
   const lastPlayed = new Map<Sfx, number>()
-  const THROTTLED_SFX = new Set<Sfx>(['hit', 'shoot', 'break', 'coin', 'clang', 'slam', 'squeak', 'thud'])
+  const THROTTLED_SFX = new Set<Sfx>(['hit', 'shoot', 'break', 'coin', 'clang', 'slam', 'squeak', 'thud', 'boom', 'fuse'])
 
   const tone = (
     out: AudioNode,
@@ -367,6 +368,9 @@ export function createAudio(muted: boolean) {
         noise(master, now, 0.1, 0.5, 700)
         noise(master, now, 0.04, 0.2, 3000, 'bandpass')
         tone(master, 'triangle', 150, 50, now, 0.14, 0.45)
+      } else if (name === 'fuse') {
+        noise(master, now, 0.7, 0.16, 5200, 'highpass')
+        tone(master, 'square', 700, 1600, now, 0.7, 0.05)
       } else if (name === 'cheer') crowd(now, 2.8, 0.55)
       else if (name === 'blackout') {
         noise(master, now, 0.2, 0.55, 260)

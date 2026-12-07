@@ -9,7 +9,7 @@ import { createRunner } from './runner'
 import { createShmup } from './shmup'
 import { DAMAGE } from './stats'
 import { Voxels } from './voxels'
-import type { StageDef } from './stages'
+import type { Cookie, StageDef } from './stages'
 
 export interface StageHud {
   hearts: number
@@ -43,6 +43,7 @@ export type StageSound =
   | 'punch'
   | 'cheer'
   | 'lights'
+  | 'fuse'
 
 export interface StageCtx {
   scene: Scene
@@ -52,6 +53,8 @@ export interface StageCtx {
   foeFlash: { value: number }
   coinGeo: BufferGeometry
   player: { pos: Vector3; vel: Vector3 }
+  // Pantalla táctil: algunas fases se lo ponen más fácil
+  mobile: boolean
   solid: (x: number, y: number, z: number) => boolean
   // Quita un corazón y empuja al jugador en esa dirección
   hurt: (kx: number, kz: number) => void
@@ -981,60 +984,214 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
   const CRITTER_DYING = 0.2
   const species = def.critter ?? { model: 'hamster' as const, mode: 'wander' as const, hex: 0xc98a4b }
   const { mode } = species
-  const critter = def.critters.map((c, i) => ({
-    ...c, hx: c.x, hz: c.z, a: i * 1.7, alive: true, hp: def.critterHp * DAMAGE, flash: 0, think: 0, dying: 0, wait: c.delay ?? 0, awake: mode !== 'mimic', hidden: true,
-    grow: 1, squash: false, target: null as unknown as Target,
-  }))
+  // Rebelión de las galletas: cada tipo con su vida, paso, tamaño y tinte
+  const rebellion = def.kind === 'horde'
+  const COOKIE: Record<Cookie, { hp: number; speed: number; size: number; tint: [number, number, number]; hex: number }> = {
+    plain: { hp: 1, speed: 2.2, size: 1, tint: [1, 1, 1], hex: species.hex },
+    choc: { hp: 3, speed: 1.7, size: 1.3, tint: [0.2, 0.13, 0.12], hex: 0x5a2d1a },
+    hot: { hp: 1, speed: 2.9, size: 0.95, tint: [2.2, 0.42, 0.28], hex: 0xe8431c },
+    jumper: { hp: 1, speed: 1.8, size: 1, tint: [0.6, 4.2, 9], hex: 0x7fe0a8 },
+    big: { hp: 24, speed: 1.3, size: 2.6, tint: [1, 1, 1], hex: species.hex },
+    crumb: { hp: 1, speed: 2.7, size: 0.6, tint: [1, 1, 1], hex: species.hex },
+  }
+  // En móvil apuntar cuesta más: galletas más lentas y espada más generosa
+  const easy = rebellion && ctx.mobile
+  const BLAST = 2.6
+  const CROUCH = { jumper: 0.5, big: 0.75 }
+  const AIR = { jumper: 0.65, big: 0.9 }
+  const critter = def.critters.map((c, i) => {
+    const cookie = c.cookie ?? 'plain'
+    const hp = def.critterHp * DAMAGE * COOKIE[cookie].hp
+    return {
+      ...c, hx: c.x, hz: c.z, a: i * 1.7, alive: true, hp, max: hp, flash: 0, think: rebellion ? 1.5 + (i % 4) * 0.7 : 0, dying: 0,
+      wait: rebellion ? Infinity : c.delay ?? 0, awake: mode !== 'mimic', hidden: true,
+      grow: 1, squash: false, target: null as unknown as Target,
+      cookie, wave: c.wave ?? 0, size: COOKIE[cookie].size, fuse: 0, jump: 0, jt: 0, fx: 0, fz: 0, tx: 0, tz: 0, angry: false,
+    }
+  })
+  type Critter = (typeof critter)[number]
   const critters = critter.length ? add(new InstancedMesh(models[species.model], ctx.mat, critter.length)) : null
   const counted = def.kind === 'horde' || def.kind === 'hunt'
-  const horde = () => ctx.hud({ boss: { name: def.title, hp: critter.filter((c) => c.alive).length, max: critter.length } })
+  const tally = () => ctx.hud({ boss: { name: def.title, hp: critter.filter((c) => c.alive).length, max: critter.length } })
+  const paint = (i: number) => {
+    const [r, g, b] = COOKIE[critter[i].cookie].tint
+    critters!.setColorAt(i, color.setRGB(r, g, b))
+    critters!.instanceColor!.needsUpdate = true
+  }
+  const glare = (i: number) => {
+    // El color de instancia por encima de 1 lo quema a blanco
+    critters!.setColorAt(i, color.setScalar(5))
+    critters!.instanceColor!.needsUpdate = true
+  }
+  const aimY = (c: Critter) => c.y + 0.6 * c.size - 0.3
+  let combo = 0
+  let comboT = 0
+  const kill = (i: number, amount: number, big: boolean) => {
+    const c = critter[i]
+    c.alive = false
+    c.dying = CRITTER_DYING
+    c.fuse = 0
+    c.jump = 0
+    const slot = targets.indexOf(c.target)
+    if (slot >= 0) targets.splice(slot, 1)
+    glare(i)
+    if (amount > 0) pop(c.x, c.y + 0.9 * c.size, c.z, amount, big)
+    ctx.burst(c.x - 0.5, c.y, c.z - 0.5, COOKIE[c.cookie].hex, c.cookie === 'big' ? 40 : 12)
+    ctx.shake(c.cookie === 'big' ? 0.5 : 0.12)
+    ctx.sound('hit')
+    if (c.cookie === 'big') crumble(c)
+    if (!counted) return
+    if (rebellion) {
+      combo = comboT > 0 ? combo + 1 : 1
+      comboT = 1.8
+      if (combo % 4 === 0) {
+        golden = Math.max(golden, 6)
+        ctx.call('¡Espada de oro!')
+        ctx.sound('checkpoint')
+      } else if (combo >= 3) ctx.call(`¡Combo x${combo}!`)
+    }
+    tally()
+    if (!critter.some((item) => item.alive)) finish()
+  }
+  const wound = (i: number, amount: number, big: boolean) => {
+    const c = critter[i]
+    if (!c.alive || c.fuse > 0) return
+    c.hp -= amount
+    const away = Math.atan2(c.x - pos.x, c.z - pos.z)
+    if (c.hp > 0.001) {
+      c.flash = 0.18
+      c.awake = true
+      const step = c.cookie === 'big' ? 0.3 : 1
+      if (c.jump !== 2 && free(c, away, step + 0.4)) {
+        c.x += Math.sin(away) * step
+        c.z += Math.cos(away) * step
+      }
+      glare(i)
+      pop(c.x, c.y + 0.9 * c.size, c.z, amount, big)
+      ctx.sound('hit')
+      if (c.cookie === 'big' && !c.angry && c.hp <= c.max / 2) {
+        c.angry = true
+        ctx.sound('roar')
+      }
+      return
+    }
+    // La picante no cae sin más: sale despedida con la mecha encendida y revienta
+    if (c.cookie === 'hot') {
+      pop(c.x, c.y + 0.9, c.z, amount, big)
+      if (c.jump !== 2 && free(c, away, 1.6)) {
+        c.x += Math.sin(away) * 1.2
+        c.z += Math.cos(away) * 1.2
+      }
+      arm(i, 0.75)
+      return
+    }
+    kill(i, amount, big)
+  }
+  const arm = (i: number, fuse: number) => {
+    const c = critter[i]
+    if (!c.alive || c.fuse > 0) return
+    c.fuse = fuse
+    c.jump = 0
+    warn(c.x, c.z, fuse, BLAST)
+    ctx.sound('fuse')
+  }
+  // La explosión también hiere a las galletas de alrededor y prende las picantes en cadena
+  const blast = (i: number) => {
+    const c = critter[i]
+    ctx.burst(c.x - 0.5, c.y + 0.3, c.z - 0.5, 0xff8a1a, 26)
+    ctx.burst(c.x - 0.5, c.y + 0.9, c.z - 0.5, 0xffd23a, 14)
+    ctx.sound('boom')
+    ctx.shake(0.35)
+    kill(i, 0, false)
+    const dx = pos.x - c.x
+    const dz = pos.z - c.z
+    if (dx * dx + dz * dz < BLAST * BLAST && pos.y < c.y + 2.5) ctx.hurt(dx, dz)
+    for (let j = 0; j < critter.length; j++) {
+      const o = critter[j]
+      if (!o.alive || o.wait > 0 || Math.hypot(o.x - c.x, o.z - c.z) > BLAST + 0.3 * o.size) continue
+      if (o.cookie === 'hot') arm(j, 0.22)
+      else wound(j, DAMAGE * 3, true)
+    }
+  }
+  const leap = (i: number) => {
+    const c = critter[i]
+    const big = c.cookie === 'big'
+    const dx = pos.x - c.x
+    const dz = pos.z - c.z
+    const d = Math.hypot(dx, dz)
+    const max = big ? 5 : 9
+    const k = d > max ? max / d : 1
+    Object.assign(c, { jump: 1, jt: big ? CROUCH.big : CROUCH.jumper, fx: c.x, fz: c.z, tx: c.x + dx * k, tz: c.z + dz * k, a: Math.atan2(dx, dz) })
+    warn(c.tx, c.tz, big ? CROUCH.big + AIR.big : CROUCH.jumper + AIR.jumper, big ? 2.2 : 1.3)
+  }
+  const land = (i: number) => {
+    const c = critter[i]
+    const big = c.cookie === 'big'
+    c.jump = 0
+    c.x = c.tx
+    c.z = c.tz
+    c.think = big ? (c.angry ? 3 : 4.2) : 2 + Math.random() * 1.5
+    ctx.burst(c.x - 0.5, c.y, c.z - 0.5, COOKIE[c.cookie].hex, big ? 24 : 8)
+    ctx.sound(big ? 'slam' : 'thud')
+    const reach = big ? 2.2 : 1.3
+    const dx = pos.x - c.x
+    const dz = pos.z - c.z
+    if (dx * dx + dz * dz < reach * reach && pos.y - c.y < 1.2) ctx.hurt(dx, dz)
+    if (big) {
+      ctx.shake(0.4)
+      shock(c.x, arena.y, c.z, 7, arena.r * 2, 0xb5733a)
+    }
+  }
+  const crumble = (from: Critter) => {
+    let k = 0
+    for (const c of critter) {
+      if (c.cookie !== 'crumb' || !c.alive || c.wait !== Infinity) continue
+      const a = from.a + k * 1.05
+      c.x = from.x + Math.sin(a) * 1.4
+      c.z = from.z + Math.cos(a) * 1.4
+      c.wait = 0.05 + k * 0.08
+      k++
+    }
+  }
   critter.forEach((c, i) => {
-    critters!.setColorAt(i, color.set(0xffffff))
+    paint(i)
     critters!.setMatrixAt(i, hide)
     c.target = {
-      x: c.x, y: c.wait > 0 ? -100 : c.y + 0.3, z: c.z, r: 0.55,
-      hit: (_how, power = 1) => {
-        if (!c.alive) return
-        const amount = ctx.strike(power)
-        c.hp -= amount
-        if (c.hp > 0.001) {
-          // Aguanta el golpe: destello y un paso atrás
-          c.flash = 0.18
-          c.awake = true
-          const away = Math.atan2(c.x - pos.x, c.z - pos.z)
-          if (free(c, away, 1.4)) {
-            c.x += Math.sin(away)
-            c.z += Math.cos(away)
-          }
-          critters!.setColorAt(i, color.setScalar(5))
-          critters!.instanceColor!.needsUpdate = true
-          pop(c.x, c.y + 0.9, c.z, amount, false)
-          ctx.sound('hit')
-          return
-        }
-        c.alive = false
-        c.dying = CRITTER_DYING
-        targets.splice(targets.indexOf(c.target), 1)
-        // El color de instancia por encima de 1 lo quema a blanco
-        critters!.setColorAt(i, color.setScalar(5))
-        critters!.instanceColor!.needsUpdate = true
-        pop(c.x, c.y + 0.9, c.z, amount, power > 1)
-        ctx.burst(c.x - 0.5, c.y, c.z - 0.5, species.hex, 12)
-        ctx.shake(0.12)
-        ctx.sound('hit')
-        if (!counted) return
-        horde()
-        if (!critter.some((item) => item.alive)) finish()
-      },
+      x: c.x, y: c.wait > 0 ? -100 : aimY(c), z: c.z, r: 0.55 * c.size,
+      hit: (_how, power = 1) => wound(i, ctx.strike(power), power > 1),
     }
     targets.push(c.target)
   })
-  if (counted) horde()
+  if (counted) tally()
   const axesBuf = [0, Math.PI / 2, Math.PI, -Math.PI / 2]
   const free = (c: { x: number; y: number; z: number }, a: number, d: number) =>
     !ctx.solid(Math.floor(c.x + Math.sin(a) * d), Math.floor(c.y + 0.3), Math.floor(c.z + Math.cos(a) * d))
+  const spread = () => {
+    for (let i = 0; i < critter.length; i++) {
+      const a = critter[i]
+      if (!a.alive || a.wait > 0 || a.jump === 2) continue
+      for (let j = i + 1; j < critter.length; j++) {
+        const b = critter[j]
+        if (!b.alive || b.wait > 0 || b.jump === 2) continue
+        const dx = b.x - a.x
+        const dz = b.z - a.z
+        const min = 0.38 * (a.size + b.size)
+        const d2 = dx * dx + dz * dz
+        if (d2 >= min * min || d2 < 1e-6) continue
+        const d = Math.sqrt(d2)
+        const wa = a.size * a.size
+        const wb = b.size * b.size
+        const push = (min - d) / d
+        a.x -= dx * push * (wb / (wa + wb))
+        a.z -= dz * push * (wb / (wa + wb))
+        b.x += dx * push * (wa / (wa + wb))
+        b.z += dz * push * (wa / (wa + wb))
+      }
+    }
+  }
   const updateCritters = (dt: number) => {
     if (!critters) return
+    if (rebellion) spread()
     let dirty = false
     for (let i = 0; i < critter.length; i++) {
       const c = critter[i]
@@ -1050,7 +1207,7 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
         c.dying -= dt
         const k = 1 - Math.max(0, c.dying) / CRITTER_DYING
         q.setFromAxisAngle(up, c.a)
-        const size = 1.25 - k * 0.5
+        const size = (1.25 - k * 0.5) * c.size
         if (c.squash) critters.setMatrixAt(i, m4.compose(p.set(c.x, c.y + 0.02, c.z), q, s.set(1.7, 0.14, 1.7)))
         else critters.setMatrixAt(i, m4.compose(p.set(c.x, c.y + Math.sin(k * Math.PI) * 0.6, c.z), q, s.set(size, size, size)))
         c.hidden = false
@@ -1061,23 +1218,68 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
         // Todavía no ha salido del horno
         c.wait -= dt
         if (c.wait > 0) continue
-        c.target.y = c.y + 0.3
-        ctx.burst(c.x - 0.5, c.y, c.z - 0.5, species.hex, 8)
+        c.target.y = aimY(c)
+        ctx.burst(c.x - 0.5, c.y, c.z - 0.5, COOKIE[c.cookie].hex, c.cookie === 'big' ? 30 : 8)
+        if (rebellion) {
+          c.grow = 0.1
+          if (c.cookie === 'big') {
+            ctx.sound('roar')
+            ctx.shake(0.3)
+          }
+        }
       }
       if (c.flash > 0) {
         c.flash -= dt
-        if (c.flash <= 0) {
-          critters.setColorAt(i, color.set(0xffffff))
-          critters.instanceColor!.needsUpdate = true
-        }
+        if (c.flash <= 0) paint(i)
       }
       const far = Math.hypot(pos.x - c.x, pos.z - c.z)
       let speed = 0
       let hop = 0.12
+      let lift = 0
+      let squat = 1
       if (mode === 'chase') {
-        c.a = Math.atan2(pos.x - c.x, pos.z - c.z) + Math.sin(time * 2 + i * 2.1) * 0.6
-        speed = 2.5 + (i % 3) * 0.35
         hop = 0.22
+        if (c.fuse > 0) {
+          c.fuse -= dt
+          if (c.fuse <= 0) {
+            blast(i)
+            dirty = true
+            continue
+          }
+          if (Math.floor(c.fuse * 12) % 2) glare(i)
+          else paint(i)
+          hop = 0.1
+        } else if (c.jump === 1) {
+          c.jt -= dt
+          squat = 0.62
+          hop = 0
+          if (c.jt <= 0) {
+            c.jump = 2
+            c.jt = c.cookie === 'big' ? AIR.big : AIR.jumper
+          }
+        } else if (c.jump === 2) {
+          c.jt -= dt
+          const air = c.cookie === 'big' ? AIR.big : AIR.jumper
+          const k = 1 - Math.max(0, c.jt) / air
+          c.x = c.fx + (c.tx - c.fx) * k
+          c.z = c.fz + (c.tz - c.fz) * k
+          lift = Math.sin(k * Math.PI) * (c.cookie === 'big' ? 2.6 : 3)
+          hop = 0
+          if (c.jt <= 0) land(i)
+        } else {
+          const big = c.cookie === 'big'
+          c.a = Math.atan2(pos.x - c.x, pos.z - c.z) + Math.sin(time * 2 + i * 2.1) * (big ? 0.15 : 0.6)
+          speed = (COOKIE[c.cookie].speed + (i % 3) * 0.35) * (c.angry ? 1.4 : 1) * (easy ? 0.85 : 1)
+          if (c.cookie === 'hot') {
+            if (Math.random() < dt * 5) ctx.burst(c.x - 0.5, c.y + 1.1, c.z - 0.5, 0xff8a1a, 1)
+            if (far < 2.1 && Math.abs(pos.y - c.y) < 2) arm(i, 1.1)
+          }
+          if (c.cookie === 'jumper' || big) {
+            hop = big ? 0.1 : 0.4
+            c.think -= dt
+            if (c.think <= 0 && (big || (far > 2.5 && far < 9))) leap(i)
+          }
+        }
       } else if (!c.awake) {
         // Un regalo como otro cualquiera hasta que te acercas
         hop = 0
@@ -1125,22 +1327,88 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
       }
       c.x += Math.sin(c.a) * speed * hard * dt
       c.z += Math.cos(c.a) * speed * hard * dt
+      if (rebellion) {
+        const ox = c.x - arena.x
+        const oz = c.z - arena.z
+        const d = Math.hypot(ox, oz)
+        const edge = arena.r - 0.4 * c.size
+        if (d > edge) {
+          c.x = arena.x + (ox / d) * edge
+          c.z = arena.z + (oz / d) * edge
+        }
+      }
       c.target.x = c.x
+      c.target.y = aimY(c) + lift
       c.target.z = c.z
       if (giant > 0 && far < GIANT.feet) {
         squash(i)
         continue
       }
-      if (c.awake && far < 0.75 && Math.abs(pos.y - c.y) < 1.2) ctx.hurt(pos.x - c.x, pos.z - c.z)
+      if (c.awake && far < 0.3 + 0.45 * c.size && Math.abs(pos.y - c.y - lift) < 1.2 * c.size) ctx.hurt(pos.x - c.x, pos.z - c.z)
       c.grow = Math.min(1, c.grow + dt / 1.4)
-      const size = 0.45 + c.grow * 0.55
+      const size = (0.45 + c.grow * 0.55) * c.size
+      const wide = squat < 1 ? 1.2 : 1
       q.setFromAxisAngle(up, c.a)
-      critters.setMatrixAt(i, m4.compose(p.set(c.x, c.y + Math.abs(Math.sin(time * 9 + i)) * hop, c.z), q, s.set(size, size, size)))
+      critters.setMatrixAt(i, m4.compose(p.set(c.x, c.y + lift + Math.abs(Math.sin(time * 9 + i)) * hop, c.z), q, s.set(size * wide, size * squat, size * wide)))
       c.hidden = false
       dirty = true
-      ctx.blob(c.x, c.y, c.z, 0.45)
+      ctx.blob(c.x, c.y, c.z, 0.45 * c.size)
     }
     if (dirty) critters.instanceMatrix.needsUpdate = true
+  }
+
+  // Hornadas de la rebelión: la siguiente sale del horno cuando cae la última galleta de la anterior
+  const BATCHES = rebellion ? Math.max(...critter.map((c) => c.wave)) + 1 : 0
+  const BATCH_TIPS = ['', 'Chocolate: aguantan · Rojas: explotan · Menta: saltan', 'Salta las ondas del Galletón']
+  let batch = -1
+  let batchGap = 1.2
+  let heat = 0
+  // Llamas en la boca de cada horno: avivan cuando sale una hornada
+  const OVEN_FLAMES = 14
+  const ovenFire = rebellion && def.ovens.length ? add(new InstancedMesh(models.ember, ctx.mat, def.ovens.length * OVEN_FLAMES), false) : null
+  const updateOvens = (dt: number) => {
+    if (!ovenFire) return
+    heat = Math.max(0, heat - dt)
+    const boost = 1 + Math.min(1, heat) * 0.7
+    let n = 0
+    for (let o = 0; o < def.ovens.length; o++) {
+      const [sx, sz] = def.ovens[o]
+      const d = Math.hypot(sx - arena.x, sz - arena.z) || 1
+      const ux = (sx - arena.x) / d
+      const uz = (sz - arena.z) / d
+      for (let k = 0; k < OVEN_FLAMES; k++) {
+        const seed = o * 31 + k * 7
+        const age = (time * (1.4 + hash(seed) * 0.6) + hash(seed + 1)) % 1
+        const across = (hash(seed + 2) - 0.5) * 3.4
+        const depth = arena.r + 0.8 + hash(seed + 3) * 0.6 - age * 0.5 * boost
+        const size = (0.5 - age * 0.38) * boost
+        p.set(arena.x + ux * depth - uz * across, arena.y + size / 2 + age * 1.3 * boost, arena.z + uz * depth + ux * across)
+        ovenFire.setMatrixAt(n, m4.compose(p, q.identity(), s.set(size, size * 1.2, size)))
+        ovenFire.setColorAt(n++, fireColor(age))
+      }
+    }
+    ovenFire.instanceMatrix.needsUpdate = true
+    ovenFire.instanceColor!.needsUpdate = true
+  }
+  const updateRebellion = (dt: number) => {
+    if (!rebellion) return
+    comboT -= dt
+    updateOvens(dt)
+    if (critter.some((c) => c.alive && c.wave === batch)) {
+      batchGap = 2.4
+      return
+    }
+    if (batch + 1 >= BATCHES) return
+    batchGap -= dt
+    if (batchGap > 0) return
+    batch++
+    const last = batch === BATCHES - 1
+    for (const c of critter) if (c.wave === batch && c.cookie !== 'crumb') c.wait = c.delay ?? 0
+    ctx.call(last ? '¡Galletón!' : `¡Hornada ${batch + 1}!`)
+    if (BATCH_TIPS[batch]) ctx.say(BATCH_TIPS[batch])
+    ctx.sound('bell')
+    heat = 3
+    if (batch > 0) gift.next = Math.min(gift.next, 2)
   }
 
   // Plaga del laberinto: cada poco nacen crías mientras queden al menos dos hámsters
@@ -1850,7 +2118,7 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
   }
 
   // Regalos que suelta el avión en los combates: un corazón o unos segundos de golpes dorados
-  const gift = { x: 0, y: 0, z: 0, on: false, life: 0, next: 14 }
+  const gift = { x: 0, y: 0, z: 0, on: false, life: 0, next: rebellion ? 8 : 14 }
   let golden = 0
   const giftMesh = (def.boss && def.boss !== 'keeper') || def.kind === 'horde' ? add(new Mesh(models.goal, ctx.mat)) : null
   if (giftMesh) giftMesh.visible = false
@@ -1884,7 +2152,7 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
     }
     if (taken || gift.life <= 0) {
       gift.on = false
-      gift.next = 16
+      gift.next = rebellion ? 10 : 16
     }
   }
 
@@ -2397,6 +2665,7 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
       updateBeams()
       updateCritters(dt)
       updateBreeding(dt)
+      updateRebellion(dt)
       updateSeeds(dt)
       updateGlobe(dt)
       updateMarbles(dt)
@@ -2509,7 +2778,7 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
         boss: def.boss ? { x: boss.x, y: boss.y, z: boss.z, weak: boss.weak, hp: boss.hp, state: boss.state, lane: boss.vz, aim: bossTarget.y } : null,
         waves: wave.filter((w) => w.on).map((w) => ({ x: w.x, z: w.z, r: w.r })),
         coins: def.coins.filter((_, i) => coinLeft[i]),
-        critters: critter.filter((c) => c.alive && c.wait <= 0).map((c) => ({ x: c.x, y: c.y, z: c.z })),
+        critters: critter.filter((c) => c.alive && c.wait <= 0).map((c) => ({ x: c.x, y: c.y, z: c.z, cookie: c.cookie, fuse: c.fuse, jump: c.jump })),
         seeds: def.seeds.filter((_, i) => seedLeft[i]),
         giant,
         level,
@@ -2539,7 +2808,7 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
         const target = targets[i]
         p.set(target.x - eye.x, target.y - eye.y, target.z - eye.z)
         const reach = p.length()
-        if (reach < 3.3 + target.r && p.dot(dir) / reach > 0.3) target.hit('sword', golden > 0 ? 2 : 1)
+        if (reach < (easy ? 3.9 : 3.3) + target.r && p.dot(dir) / reach > (easy ? 0 : 0.3)) target.hit('sword', golden > 0 ? 2 : 1)
       }
       return true
     },
