@@ -5,9 +5,11 @@ import { RECIPES, craftable, layout, match } from './crafting'
 export const STACK = 64
 export const HOTBAR = 9
 export const SLOTS = 36
-// Ids de casilla: 0-35 inventario, 36-44 rejilla (3 x 3 por filas), 45 resultado
+// Ids de casilla: 0-35 inventario, 36-44 rejilla (3 x 3 por filas), 45 resultado y 46-72 el baúl o el almacén
 export const GRID = 36
 export const OUT = 45
+export const BOX = 46
+export const BOX_SLOTS = 27
 
 export interface Item {
   type: number
@@ -21,6 +23,12 @@ export interface InventorySave {
 }
 
 const copy = (item: Slot): Slot => (item ? { ...item } : null)
+export const pack = (item: Slot) => (item ? ([item.type, item.count] as [number, number]) : 0)
+export const unpack = (value: unknown, valid: (type: number) => boolean): Slot => {
+  if (!Array.isArray(value)) return null
+  const [type, count] = value
+  return valid(type) && Number.isInteger(count) && count > 0 ? { type, count: Math.min(count, STACK) } : null
+}
 
 export function createInventory(valid: (type: number) => boolean) {
   const slots: Slot[] = new Array(SLOTS).fill(null)
@@ -28,13 +36,27 @@ export function createInventory(valid: (type: number) => boolean) {
   let size = 2
   let cursor: Slot = null
   let selected = 0
+  // Baúl abierto (sus casillas, que guarda el motor) o almacén abierto (sus bloques, sin límite)
+  let box: Slot[] | null = null
+  let supply: number[] | null = null
 
   const inGrid = (i: number) => size === 3 || (i % 3 < 2 && i < 6)
-  const cell = (id: number) => (id < SLOTS ? slots[id] : grid[id - GRID])
+  const isBox = (id: number) => id >= BOX && id < BOX + BOX_SLOTS
+  // Casillas que se pueden tocar ahora: no las de la rejilla de 3 x 3 en la de 2 x 2 ni las del baúl cerrado
+  const usable = (id: number) =>
+    id < SLOTS || (id >= GRID && id < OUT ? !box && !supply && inGrid(id - GRID) : isBox(id) && !!box)
+  const cell = (id: number): Slot => {
+    if (id < SLOTS) return slots[id]
+    if (id < OUT) return grid[id - GRID]
+    if (box && isBox(id)) return box[id - BOX]
+    const type = supply && isBox(id) ? supply[id - BOX] : 0
+    return type ? { type, count: STACK } : null
+  }
   const put = (id: number, item: Slot) => {
     const value = item && item.count > 0 ? item : null
     if (id < SLOTS) slots[id] = value
-    else grid[id - GRID] = value
+    else if (id < OUT) grid[id - GRID] = value
+    else if (box && isBox(id)) box[id - BOX] = value
   }
   const types = () => {
     const cells: number[] = []
@@ -74,6 +96,9 @@ export function createInventory(valid: (type: number) => boolean) {
   const ALL = Array.from({ length: SLOTS }, (_, i) => i)
   const BAR = ALL.slice(0, HOTBAR)
   const BAG = ALL.slice(HOTBAR)
+  const BOXES = Array.from({ length: BOX_SLOTS }, (_, i) => BOX + i)
+  // Lo que sale del baúl, del almacén o de la rejilla entra por la derecha de la barra
+  const INTO = [...[...BAR].reverse(), ...[...BAG].reverse()]
   // Lo recogido va primero a la casilla elegida, luego al resto de la barra y después a la mochila
   const add = (type: number, count: number) => merge({ type, count }, [selected, ...ALL.filter((i) => i !== selected)])
   const fits = (type: number, count: number) => {
@@ -133,16 +158,32 @@ export function createInventory(valid: (type: number) => boolean) {
     },
     // Abre la rejilla de 2 x 2 del inventario o la de 3 x 3 de la mesa
     open(next: 2 | 3) {
+      box = supply = null
       size = next
       returnGrid(false)
     },
-    // Al cerrar, la rejilla y el cursor vuelven a la mochila; si está llena, se guardan en la rejilla
+    // Abre un baúl con sus casillas o el almacén con sus bloques; la rejilla vuelve a la mochila
+    openBox(items: Slot[]) {
+      returnGrid(true)
+      supply = null
+      box = items
+    },
+    openSupply(types: number[]) {
+      returnGrid(true)
+      box = null
+      supply = types
+    },
+    // Al cerrar, la rejilla y el cursor vuelven a la mochila; si está llena, se guardan en el baúl o en la rejilla
     close() {
       returnGrid(true)
-      if (!cursor) return
-      const left = add(cursor.type, cursor.count)
-      if (left) merge({ type: cursor.type, count: left }, Array.from({ length: 9 }, (_, i) => GRID + i))
+      if (cursor) {
+        let left = add(cursor.type, cursor.count)
+        if (left && box) left = merge({ type: cursor.type, count: left }, BOXES)
+        // Lo que no cabe y es del almacén vuelve a él
+        if (left && !supply?.includes(cursor.type)) merge({ type: cursor.type, count: left }, Array.from({ length: 9 }, (_, i) => GRID + i))
+      }
       cursor = null
+      box = supply = null
     },
     // Clic izquierdo (0) o derecho (1) sobre una casilla
     click(id: number, button: 0 | 1) {
@@ -154,7 +195,17 @@ export function createInventory(valid: (type: number) => boolean) {
         else cursor = out
         return
       }
-      if (id >= GRID && !inGrid(id - GRID)) return
+      // Almacén: izquierdo saca una pila y derecho de uno en uno; lo que es suyo se le devuelve al soltarlo
+      if (supply && isBox(id)) {
+        const type = supply[id - BOX]
+        if (!type) return
+        if (cursor?.type === type && button === 1) cursor.count = Math.min(STACK, cursor.count + 1)
+        else if (cursor) {
+          if (supply.includes(cursor.type)) cursor = null
+        } else cursor = { type, count: button === 0 ? STACK : 1 }
+        return
+      }
+      if (!usable(id)) return
       const item = cell(id)
       if (!cursor) {
         if (!item) return
@@ -190,15 +241,21 @@ export function createInventory(valid: (type: number) => boolean) {
         let made = 0
         while (recipe() === first && first && fits(first.out, first.count)) {
           const out = craftOnce()!
-          merge(out, [...[...BAR].reverse(), ...[...BAG].reverse()])
+          merge(out, INTO)
           made++
         }
         return made
       }
+      if (supply && isBox(id)) {
+        const type = supply[id - BOX]
+        if (type) merge({ type, count: STACK }, INTO)
+        return type ? 1 : 0
+      }
+      if (!usable(id)) return 0
       const item = cell(id)
       if (!item) return 0
       put(id, null)
-      const targets = id >= GRID ? [...BAG, ...BAR] : id < HOTBAR ? BAG : BAR
+      const targets = isBox(id) ? INTO : box ? BOXES : id >= GRID ? [...BAG, ...BAR] : id < HOTBAR ? BAG : BAR
       const left = merge(item, targets)
       if (left) {
         const back = cell(id)
@@ -216,7 +273,12 @@ export function createInventory(valid: (type: number) => boolean) {
         if (out) slots[bar] = out
         return
       }
-      if (id >= GRID && !inGrid(id - GRID)) return
+      if (supply && isBox(id)) {
+        const type = supply[id - BOX]
+        if (type && (!slots[bar] || slots[bar]!.type === type)) slots[bar] = { type, count: STACK }
+        return
+      }
+      if (!usable(id)) return
       const item = cell(id)
       put(id, slots[bar])
       slots[bar] = item
@@ -224,7 +286,7 @@ export function createInventory(valid: (type: number) => boolean) {
     // Doble clic: junta en el cursor todo lo del mismo bloque, empezando por las pilas incompletas
     collect() {
       if (!cursor) return
-      const ids = [...ALL, ...Array.from({ length: 9 }, (_, i) => GRID + i).filter((id) => inGrid(id - GRID))]
+      const ids = [...ALL, ...Array.from({ length: 9 }, (_, i) => GRID + i), ...BOXES].filter(usable)
       for (const full of [false, true]) {
         for (const id of ids) {
           const item = cell(id)
@@ -241,7 +303,7 @@ export function createInventory(valid: (type: number) => boolean) {
     spread(ids: number[], button: 0 | 1) {
       if (!cursor) return
       const targets = [...new Set(ids)].filter((id) => {
-        if (id === OUT || (id >= GRID && !inGrid(id - GRID))) return false
+        if (id === OUT || !usable(id)) return false
         const item = cell(id)
         return !item || (item.type === cursor!.type && item.count < STACK)
       })
@@ -311,24 +373,21 @@ export function createInventory(valid: (type: number) => boolean) {
         slots: slots.map(copy),
         grid: grid.map((item, i) => (inGrid(i) ? copy(item) : null)),
         size,
+        // Del almacén solo importa qué bloque hay en cada casilla
+        box: box ? box.map(copy) : supply ? BOXES.map((id) => (supply![id - BOX] ? { type: supply![id - BOX], count: 1 } : null)) : null,
+        supply: !!supply,
         cursor: copy(cursor),
         output: output(),
         selected,
       }
     },
     save(): InventorySave {
-      const pack = (item: Slot) => (item ? ([item.type, item.count] as [number, number]) : 0)
       return { slots: slots.map(pack), grid: grid.some(Boolean) ? grid.map(pack) : undefined, sel: selected }
     },
     load(data: Partial<InventorySave> | null, legacy?: [number, number][], legacySel?: number) {
-      const unpack = (value: unknown): Slot => {
-        if (!Array.isArray(value)) return null
-        const [type, count] = value
-        return valid(type) && Number.isInteger(count) && count > 0 ? { type, count: Math.min(count, STACK) } : null
-      }
       if (Array.isArray(data?.slots)) {
-        data.slots.slice(0, SLOTS).forEach((value, i) => (slots[i] = unpack(value)))
-        data.grid?.slice(0, 9).forEach((value, i) => (grid[i] = unpack(value)))
+        data.slots.slice(0, SLOTS).forEach((value, i) => (slots[i] = unpack(value, valid)))
+        data.grid?.slice(0, 9).forEach((value, i) => (grid[i] = unpack(value, valid)))
         selected = Number.isInteger(data.sel) ? ((data.sel! % HOTBAR) + HOTBAR) % HOTBAR : 0
         return
       }

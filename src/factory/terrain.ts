@@ -1,5 +1,5 @@
 import { Color } from 'three'
-import { B, BLOCKS, D, H, W, at } from './world'
+import { B, BLOCKS, D, FURNITURE, H, W, at } from './world'
 
 // El terreno de vóxeles sin la escena: lo comparten el motor y el worker que construye el mundo al arrancar
 export const CHUNK = 32
@@ -82,9 +82,9 @@ for (const t of [
   B.COAL, B.PINK, B.FRAME, B.FRAME_WOOD, B.FRAME_STONE, B.FRAME_GOLD, B.FRAME_CANDY, B.PLASTER, B.TIMBER, B.TURRON,
 ]) SNOWY[t] = 1
 
-// La mesa y las puertas del jugador se dibujan aparte, como modelos
+// Los muebles y las puertas del jugador se dibujan aparte, como modelos
 export const isOpaque = (t: number) =>
-  t !== B.AIR && t !== B.LIQUID && t !== B.DOOR_CELL && t !== B.BENCH && t !== B.DOOR && t !== B.DOOR_OPEN
+  t !== B.AIR && t !== B.LIQUID && t !== B.DOOR_CELL && t !== B.DOOR && t !== B.DOOR_OPEN && !FURNITURE.includes(t)
 export const OPAQUE = new Uint8Array(64)
 export const GLOW = new Uint8Array(64)
 for (let t = 1; t < 64; t++) {

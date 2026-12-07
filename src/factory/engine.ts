@@ -44,12 +44,12 @@ import {
   WebGLRenderTarget,
 } from 'three'
 import type { Object3D } from 'three'
-import { B, BELT, BLOCKS, D, G, H, LOOT, W, at, beltPoint, buildProps, buildSkin, generate, type DoorSlot } from './world'
+import { B, BELT, BLOCKS, D, FACING, FURNITURE, G, H, LOOT, SUPPLIES, W, at, beltPoint, buildProps, buildSkin, generate, type DoorSlot } from './world'
 import { buildLeaf, buildPorches, paintBadges, twinklePhases } from './doors'
 import { buildDecor } from './decor'
 import { RECIPES, layout, needsTable } from './crafting'
-import { DOOR_T, buildBench, buildDoorPanel, doorIcon, paintBenchFace } from './furniture'
-import { createInventory, type Slot } from './inventory'
+import { DOOR_T, FACE_PAINT, FLAT_ICONS, FURNITURE_MODELS, buildDoorPanel } from './furniture'
+import { BOX_SLOTS, createInventory, pack, unpack, type Slot } from './inventory'
 import { buildBreakfast, buildJudge } from './breakfast'
 import { buildCounterStreamer, buildGalletin, buildSanta, buildSouthStreamer, buildYeti, buildZuloStreamer, galletinAt, type GalletinPose } from './eggs'
 import { Voxels, mulberry32, unpackGeometry } from './voxels'
@@ -113,7 +113,12 @@ export interface InventoryView {
   cursor: ItemView | null
   output: ItemView | null
   selected: number
+  // Casillas del baúl o del almacén abierto
+  box: (ItemView | null)[] | null
+  supply: boolean
 }
+// Qué pantalla abre: el inventario (rejilla de 2), la mesa de trabajo (de 3), un baúl o el almacén
+export type CraftKind = 2 | 3 | 'chest' | 'supply'
 export type StageEvent =
   | { type: 'warp'; day: number }
   | { type: 'enter'; day: number; title: string; intro: string; weapon: Weapon; kind: StageKind; boss: boolean }
@@ -147,8 +152,7 @@ export interface FactoryOptions {
   onDoor: (day: number, state: DoorState) => void
   onSecret: (id: SecretId) => void
   onInventory: (view: InventoryView) => void
-  // Pide abrir la pantalla de inventario (rejilla de 2) o la de la mesa de trabajo (rejilla de 3)
-  onCrafting?: (size: 2 | 3) => void
+  onCrafting?: (kind: CraftKind) => void
   onCoins: (count: number, total: number, picked: boolean) => void
   onLock: (locked: boolean) => void
   onSound: (name: SoundName) => void
@@ -368,6 +372,10 @@ interface Save {
   edits: number[]
   // Puertas del jugador: celda de abajo, orientación y bisagra
   doors?: number[]
+  // Muebles del jugador: celda y orientación
+  furniture?: number[]
+  // Lo que guarda cada baúl: celda y casillas
+  chests?: [number, ([number, number] | 0)[]][]
 }
 
 function readSave(): Save | null {
@@ -741,12 +749,22 @@ export async function createFactory(opts: FactoryOptions) {
   }
   // Puertas y mesas del jugador: sus celdas van en edits y cada puerta guarda aparte hacia dónde mira
   const UP_CELL = 1 << 14
-  const FACING = [[0, -1], [1, 0], [0, 1], [-1, 0]] as const
   const isDoor = (t: number) => t === B.DOOR || t === B.DOOR_OPEN
+  const isFurniture = (t: number) => FURNITURE.includes(t)
   const MAX_DOORS = 96
-  const MAX_BENCHES = 48
+  const MAX_FURNITURE = 64
   const playerDoors = new Map<number, { facing: number; hinge: number }>()
-  const benches = new Set<number>()
+  // Muebles por celda con su orientación; los almacenes vienen con el mundo
+  const furniture = new Map<number, number>()
+  const chests = new Map<number, Slot[]>()
+  const validItem = (type: number) => !!BLOCKS[type] && !BLOCKS[type].fixed && type !== B.DOOR_OPEN
+  const emptyChest = () => new Array<Slot>(BOX_SLOTS).fill(null)
+  for (let i = 0; i + 1 < world.supplies.length; i += 2) furniture.set(world.supplies[i], world.supplies[i + 1])
+  const savedFacing = new Map<number, number>()
+  const savedFurniture = Array.isArray(save?.furniture) ? save.furniture : []
+  for (let i = 0; i + 1 < savedFurniture.length; i += 2) {
+    if (FACING[savedFurniture[i + 1]]) savedFacing.set(savedFurniture[i], savedFurniture[i + 1])
+  }
   const savedDoors = Array.isArray(save?.doors) ? save.doors : []
   for (let i = 0; i + 2 < savedDoors.length; i += 3) {
     const [index, facing, hinge] = savedDoors.slice(i, i + 3)
@@ -755,12 +773,18 @@ export async function createFactory(opts: FactoryOptions) {
     }
   }
   for (const [index, type] of edits) {
-    if (type === B.BENCH) benches.add(index)
-    else if (isDoor(type) && !playerDoors.has(index) && !playerDoors.has(index - UP_CELL)) {
+    if (isFurniture(type)) {
+      furniture.set(index, savedFacing.get(index) ?? 0)
+      if (type === B.CHEST) chests.set(index, emptyChest())
+    } else if (isDoor(type) && !playerDoors.has(index) && !playerDoors.has(index - UP_CELL)) {
       hubBlocks[index] = B.AIR
       if (original[index] === B.AIR) edits.delete(index)
       else edits.set(index, B.AIR)
     }
+  }
+  for (const entry of Array.isArray(save?.chests) ? save.chests : []) {
+    const chest = Array.isArray(entry) ? chests.get(entry[0]) : undefined
+    if (chest && Array.isArray(entry[1])) entry[1].slice(0, BOX_SLOTS).forEach((value, i) => (chest[i] = unpack(value, validItem)))
   }
   const doorLower = (index: number) =>
     playerDoors.has(index) ? index : playerDoors.has(index - UP_CELL) ? index - UP_CELL : -1
@@ -2183,13 +2207,15 @@ export async function createFactory(opts: FactoryOptions) {
   }
 
   const doorModels = castShadow(fixed(new InstancedMesh(buildDoorPanel(), matProp, MAX_DOORS)))
-  const benchModels = castShadow(fixed(new InstancedMesh(buildBench(), matProp, MAX_BENCHES)))
-  for (const mesh of [doorModels, benchModels]) {
+  const furnitureModels = new Map(
+    FURNITURE.map((type) => [type, castShadow(fixed(new InstancedMesh(FURNITURE_MODELS[type].build(), matProp, MAX_FURNITURE)))])
+  )
+  for (const mesh of [doorModels, ...furnitureModels.values()]) {
     mesh.count = 0
     mesh.frustumCulled = false
     disposables.push(mesh.geometry)
   }
-  const hubObjects: Object3D[] = [doorModels, benchModels, doorBatch, porches, decor, bulbs, portals, beacon, numbers, propBatch, figures, galletin, yeti, judge, breakfast, ...streamers.map((s) => s.group), santa, peers.group]
+  const hubObjects: Object3D[] = [doorModels, ...furnitureModels.values(), doorBatch, porches, decor, bulbs, portals, beacon, numbers, propBatch, figures, galletin, yeti, judge, breakfast, ...streamers.map((s) => s.group), santa, peers.group]
 
   // Sombras de contacto: un disco pixelado bajo cada personaje, todos en una sola malla
   const BLOBS = 96
@@ -2386,15 +2412,12 @@ export async function createFactory(opts: FactoryOptions) {
     pitch = save.p[4]
   }
 
-  const inv = createInventory((type) => !!BLOCKS[type] && !BLOCKS[type].fixed && type !== B.DOOR_OPEN)
+  const inv = createInventory(validItem)
   if (save?.slots) inv.load({ slots: save.slots, grid: save.grid, sel: save.sel })
   else inv.load(null, save?.inv ?? [[B.CHOC, 12], [B.CREAM, 6], [B.BOUNCE, 2]], save?.sel)
   const icons = new Map<number, string>()
   const iconOf = (type: number) => {
-    if (!icons.has(type)) icons.set(
-        type,
-        type === B.DOOR ? doorIcon() : blockIcon(blockCanvas, type, type === B.BENCH ? paintBenchFace : undefined)
-      )
+    if (!icons.has(type)) icons.set(type, FLAT_ICONS[type]?.() ?? blockIcon(blockCanvas, type, FACE_PAINT[type]))
     return icons.get(type)!
   }
   const itemView = (item: Slot): ItemView | null =>
@@ -2407,6 +2430,7 @@ export async function createFactory(opts: FactoryOptions) {
       grid: view.grid.map(itemView),
       cursor: itemView(view.cursor),
       output: itemView(view.output),
+      box: view.box?.map(itemView) ?? null,
     })
   }
   const give = (type: number, amount = 1) => {
@@ -2424,6 +2448,33 @@ export async function createFactory(opts: FactoryOptions) {
     inv.open(size)
     emitInventory()
     opts.onCrafting?.(size)
+  }
+  const openChest = (index: number) => {
+    if (stage || preview) return
+    let items = chests.get(index)
+    if (!items) chests.set(index, (items = emptyChest()))
+    inv.openBox(items)
+    emitInventory()
+    opts.onCrafting?.('chest')
+  }
+  const openSupply = () => {
+    if (stage || preview) return
+    inv.openSupply(SUPPLIES)
+    emitInventory()
+    opts.onCrafting?.('supply')
+  }
+  // Al romper un baúl, lo que guarda pasa al inventario; si no cabe todo, el baúl se queda
+  const emptyChestInto = (index: number) => {
+    const items = chests.get(index) ?? []
+    items.forEach((item, i) => {
+      const left = item ? inv.add(item.type, item.count) : 0
+      items[i] = left ? { type: item!.type, count: left } : null
+    })
+    dirty = true
+    if (!items.some(Boolean) && inv.fits(B.CHEST, 1)) return true
+    emitInventory()
+    opts.onStage({ type: 'say', text: 'No cabe lo que hay en el baúl: haz hueco en el inventario' })
+    return false
   }
   const furnitureMatrix = new Matrix4()
   const furnitureTurn = new Quaternion()
@@ -2443,14 +2494,23 @@ export async function createFactory(opts: FactoryOptions) {
     }
     doorModels.count = n
     doorModels.instanceMatrix.needsUpdate = true
-    n = 0
-    furnitureTurn.identity()
-    for (const index of benches) {
-      furnitureAt.set(index & 127, index >> 14, (index >> 7) & 127)
-      benchModels.setMatrixAt(n++, furnitureMatrix.compose(furnitureAt, furnitureTurn, furnitureScale))
+    const counts = new Map<number, number>()
+    for (const [index, facing] of furniture) {
+      const type = hubBlocks[index]
+      const mesh = furnitureModels.get(type)
+      const slot = counts.get(type) ?? 0
+      if (!mesh || slot >= MAX_FURNITURE) continue
+      // El frente del modelo (+z) mira a quien lo puso
+      const [fx, fz] = FACING[facing]
+      furnitureTurn.setFromAxisAngle(UP, Math.atan2(-fx, -fz))
+      furnitureAt.set((index & 127) + 0.5, index >> 14, ((index >> 7) & 127) + 0.5)
+      mesh.setMatrixAt(slot, furnitureMatrix.compose(furnitureAt, furnitureTurn, furnitureScale))
+      counts.set(type, slot + 1)
     }
-    benchModels.count = n
-    benchModels.instanceMatrix.needsUpdate = true
+    for (const [type, mesh] of furnitureModels) {
+      mesh.count = counts.get(type) ?? 0
+      mesh.instanceMatrix.needsUpdate = true
+    }
     shadowDirty = true
   }
 
@@ -2568,6 +2628,8 @@ export async function createFactory(opts: FactoryOptions) {
       p: spot.map((n) => Math.round(n * 100) / 100),
       ...inv.save(),
       doors: [...playerDoors].flatMap(([index, door]) => [index, door.facing, door.hinge]),
+      furniture: [...furniture].flatMap(([index, facing]) => (original[index] === hubBlocks[index] ? [] : [index, facing])),
+      chests: [...chests].filter(([, items]) => items.some(Boolean)).map(([index, items]): [number, ReturnType<typeof pack>[]] => [index, items.map(pack)]),
       coins: coinTaken.flatMap((taken, i) => (taken ? [i] : [])),
       edits: flat,
     }
@@ -2963,6 +3025,13 @@ export async function createFactory(opts: FactoryOptions) {
     } else if (id === 'disco') fx.disco = 8
     opts.onSecret(id)
   }
+  // Cajones del almacén, para avisar la primera vez que se llega a una zona de obras
+  const supplyAt: [number, number][] = []
+  for (let i = 0; i < world.supplies.length; i += 2) {
+    const index = world.supplies[i]
+    supplyAt.push([(index & 127) + 0.5, ((index >> 7) & 127) + 0.5])
+  }
+  let supplySeen = false
   const triggerOnce = (id: SecretId) => {
     if (once.has(id)) return
     once.add(id)
@@ -3023,6 +3092,8 @@ export async function createFactory(opts: FactoryOptions) {
     const cz = click.z - z
     return (fx >= 0 || cz >= 0.5) && (fx <= 0 || cz <= 0.5) && (fz >= 0 || cx <= 0.5) && (fz <= 0 || cx >= 0.5) ? 0 : 1
   }
+  // Cuarto de vuelta hacia el que mira el jugador, como índice de FACING
+  const lookFacing = () => Math.round(((-yaw / (Math.PI / 2)) % 4 + 4) % 4) % 4
   const placeAt = (x: number, y: number, z: number, click: Vector3 | null = null) => {
     const item = inv.held()
     if (!item || x < 0 || y < 0 || z < 0 || x >= W || y >= H || z >= D || get(x, y, z) !== B.AIR) return
@@ -3041,19 +3112,24 @@ export async function createFactory(opts: FactoryOptions) {
       // Necesita suelo firme debajo y dos huecos libres
       if (y + 1 >= H || get(x, y + 1, z) !== B.AIR || doorAt.has(at(x, y + 1, z)) || !fullBlock(x, y - 1, z)) return
       if (playerDoors.size >= MAX_DOORS) return opts.onStage({ type: 'say', text: `Caben ${MAX_DOORS} puertas como mucho` })
-      const facing = Math.round(((-yaw / (Math.PI / 2)) % 4 + 4) % 4) % 4
+      const facing = lookFacing()
       const hinge = hingeFor(x, y, z, facing, click)
       playerDoors.set(at(x, y, z), { facing, hinge })
       setBlock(x, y, z, B.DOOR)
       setBlock(x, y + 1, z, B.DOOR)
     } else {
-      if (item.type === B.BENCH) {
-        if (benches.size >= MAX_BENCHES) return opts.onStage({ type: 'say', text: `Caben ${MAX_BENCHES} mesas como mucho` })
-        benches.add(at(x, y, z))
+      if (isFurniture(item.type)) {
+        let same = 0
+        for (const index of furniture.keys()) if (hubBlocks[index] === item.type) same++
+        if (same >= MAX_FURNITURE) {
+          return opts.onStage({ type: 'say', text: `Caben ${MAX_FURNITURE} ${FURNITURE_MODELS[item.type].many} como mucho` })
+        }
+        furniture.set(at(x, y, z), lookFacing())
+        if (item.type === B.CHEST) chests.set(at(x, y, z), emptyChest())
       }
       setBlock(x, y, z, item.type)
     }
-    if (door || item.type === B.BENCH) syncFurniture()
+    if (door || isFurniture(item.type)) syncFurniture()
     opts.onSound('place')
     swing = 0
     inv.take()
@@ -3131,12 +3207,14 @@ export async function createFactory(opts: FactoryOptions) {
     }
     const door = doorAt.get(at(hit.x, hit.y, hit.z))
     if (door !== undefined) return tapDoor(door)
+    if (hit.type === B.SUPPLY) return openSupply()
     const own = isDoor(hit.type) ? doorLower(at(hit.x, hit.y, hit.z)) : -1
     if (place) {
-      // Clic derecho usa la puerta o la mesa; agachado, pone el bloque contra ellas
+      // Clic derecho usa la puerta, la mesa o el baúl; agachado, pone el bloque contra ellos
       if (!sneaking()) {
         if (own >= 0) return toggleDoor(own)
         if (hit.type === B.BENCH) return openCrafting(3)
+        if (hit.type === B.CHEST) return openChest(at(hit.x, hit.y, hit.z))
       }
       hitPoint.copy(eye).addScaledVector(dir, hit.dist)
       return placeAt(hit.x + hit.nx, hit.y + hit.ny, hit.z + hit.nz, hitPoint)
@@ -3149,10 +3227,13 @@ export async function createFactory(opts: FactoryOptions) {
       return emitInventory()
     }
     if (BLOCKS[hit.type].fixed) return
+    const index = at(hit.x, hit.y, hit.z)
+    if (hit.type === B.CHEST && !emptyChestInto(index)) return
     const above = doorLower(at(hit.x, hit.y + 1, hit.z))
     if (above === at(hit.x, hit.y + 1, hit.z)) breakDoor(above)
-    if (hit.type === B.BENCH) {
-      benches.delete(at(hit.x, hit.y, hit.z))
+    if (isFurniture(hit.type)) {
+      furniture.delete(index)
+      chests.delete(index)
       syncFurniture()
     }
     burstBlock(hit.x, hit.y, hit.z, hit.type, hit.type === B.GIFT ? 20 : 8)
@@ -3576,6 +3657,10 @@ export async function createFactory(opts: FactoryOptions) {
     if (pos.y < -14) respawn()
     if (onGround && Math.hypot(pos.x - SPOT.isle[0], pos.z - SPOT.isle[2]) < 6) triggerOnce('isle')
     if (onGround && Math.hypot(pos.x - SPOT.brunch[0], pos.z - SPOT.brunch[2]) < 6) triggerOnce('brunch')
+    if (onGround && !supplySeen && supplyAt.some(([x, z]) => Math.hypot(pos.x - x, pos.z - z) < 6)) {
+      supplySeen = true
+      opts.onStage({ type: 'say', text: 'Zona de obras: el almacén te da material sin límite y aquí hay sitio para construir' })
+    }
 
     for (let i = 0; i < world.coins.length; i++) {
       if (coinTaken[i]) continue

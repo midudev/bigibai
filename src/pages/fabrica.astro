@@ -338,6 +338,9 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
             <p class="keys-note">
               Doble <kbd>W</kbd> también corre · En las fases, <kbd class="mouse" data-click="right"><span class="sr-only">clic derecho</span></kbd> especial
             </p>
+            <p class="keys-note">
+              Para construir a lo grande, cruza los puentes con farolas de las esquinas: en las islas de obras el almacén da material sin límite
+            </p>
           </div>
           <div class="controls controls-touch">
             <dl>
@@ -348,6 +351,9 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
               <dt><kbd>Cofre</kbd></dt><dd>objetos y recetas</dd>
               <dt><kbd>Poner + mesa</kbd></dt><dd>fabricar</dd>
             </dl>
+            <p class="keys-note">
+              Para construir a lo grande, cruza los puentes con farolas de las esquinas: en las islas de obras el almacén da material sin límite
+            </p>
           </div>
           <div class="controls controls-pad">
             <dl>
@@ -407,6 +413,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
             <i class="craft-arrow" aria-hidden="true"></i>
             <div data-craft-out></div>
           </div>
+          <div class="craft-box" data-craft-box hidden></div>
           <div class="craft-bag" data-craft-bag aria-label="Mochila"></div>
           <div class="craft-bar" data-craft-bar aria-label="Barra rápida"></div>
           <p class="craft-status" role="status" data-craft-status></p>
@@ -2358,9 +2365,22 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     min-height: calc(var(--slot) * 3);
     margin: 8px 0 10px;
   }
+  .craft-table[hidden],
+  .craft-box[hidden],
+  [data-book-toggle][hidden] {
+    display: none;
+  }
   .craft-grid {
     display: grid;
     grid-template-columns: repeat(var(--size, 2), var(--slot));
+  }
+  .craft-box {
+    display: grid;
+    grid-template-columns: repeat(9, var(--slot));
+    margin: 8px 0 10px;
+  }
+  .craft-box[data-kind='supply'] :global(.inv-slot) {
+    background: #4d4436;
   }
   .craft-arrow {
     width: 24px;
@@ -2802,7 +2822,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
 </style>
 
 <script>
-  import type { DoorState, Factory, InventoryView, ItemView, SecretId, StageEvent, StageHud } from '@/factory/engine'
+  import type { CraftKind, DoorState, Factory, InventoryView, ItemView, SecretId, StageEvent, StageHud } from '@/factory/engine'
   import { createAudio, type Sfx } from '@/factory/audio'
   import { PAD, createGamepad, focusables, moveFocus, padLabels, type PadFamily, type PadFrame } from '@/factory/gamepad'
   import { RELIC_COUNT, SPEED_STEP, STAT_IDS, STAT_MAX, STRENGTH_STEP, shieldTime, type PlayerStats, type StatId } from '@/factory/stats'
@@ -3203,16 +3223,19 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     say(isNew ? `Secreto: ${SECRETS[id]}` : SECRETS[id], isNew ? 'secret' : undefined)
   }
 
-  // Inventario como el de Minecraft: casillas 0-8 barra, 9-35 mochila, 36-44 rejilla y 45 resultado
+  // Inventario como el de Minecraft: casillas 0-8 barra, 9-35 mochila, 36-44 rejilla, 45 resultado y 46-72 baúl o almacén
   type Recipe = ReturnType<Factory['recipes']>[number]
   type Need = [type: number, need: { name: string; count: number }]
   const OUT = 45
+  const BOX = 46
   const BOOK_KEY = 'fabrica:recetas'
   const STATE_TEXT = { can: '', lack: ', te faltan bloques', table: ', necesita la mesa de trabajo' }
   const craftBox = $('.craft')
   const craftTitle = $('#craft-title')
   const craftStatus = $('[data-craft-status]')
   const craftGrid = $('[data-craft-grid]')
+  const craftTable = $('.craft-table')
+  const craftChest = $('[data-craft-box]')
   const cursorEl = $('[data-craft-cursor]')
   const tipEl = $('[data-craft-tip]')
   const book = $('[data-book]')
@@ -3265,6 +3288,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
   addSlots($('[data-craft-out]'), OUT, OUT + 1, 'inv-slot inv-out')
   addSlots($('[data-craft-bag]'), 9, 36)
   addSlots($('[data-craft-bar]'), 0, 9)
+  addSlots(craftChest, BOX, BOX + 27)
   const barEls = Array.from({ length: 9 }, (_, i) => {
     const button = slotButton('')
     button.dataset.bar = String(i)
@@ -3276,6 +3300,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
   const itemAt = (id: number) => {
     if (!inventory || id < 0) return null
     if (id === OUT) return inventory.output
+    if (id >= BOX) return inventory.box?.[id - BOX] ?? null
     return id >= 36 ? inventory.grid[id - 36] : inventory.slots[id]
   }
   const countHave = () => {
@@ -3374,8 +3399,9 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
       if (recipeState(index) === 'table') lines.push(['Necesita la mesa de trabajo', true])
       return showTip(out.count > 1 ? `${out.name} ×${out.count}` : out.name, lines)
     }
-    const item = inventory?.cursor ? null : itemAt(Number(hoverEl.dataset.slot ?? -1))
-    if (item) showTip(item.name)
+    const id = Number(hoverEl.dataset.slot ?? -1)
+    const item = inventory?.cursor ? null : itemAt(id)
+    if (item) showTip(item.name, inventory?.supply && id >= BOX ? [['Sin límite', false]] : [])
     else tipEl.hidden = true
   }
 
@@ -3392,7 +3418,8 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
       const fake = !item && isGrid ? shadow?.[cell] : null
       paintItem(el, item ?? (fake ? { icon: fake.icon, count: 1 } : null))
       el.classList.toggle('is-ghost', !!fake)
-      el.setAttribute('aria-label', item ? `${item.name}, ${item.count}` : id === OUT ? 'Resultado vacío' : 'Casilla vacía')
+      const label = item && (inventory.supply && id >= BOX ? `${item.name}, sin límite` : `${item.name}, ${item.count}`)
+      el.setAttribute('aria-label', label || (id === OUT ? 'Resultado vacío' : 'Casilla vacía'))
     }
     craftGrid.style.setProperty('--size', String(size))
     cursorEl.hidden = !cursor
@@ -3430,16 +3457,24 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     paintCraft()
   }
 
-  const openCraft = (size: 2 | 3) => {
+  const CRAFT_TITLES = { 2: 'Inventario', 3: 'Mesa de trabajo', chest: 'Baúl', supply: 'Almacén' }
+  const openCraft = (kind: CraftKind) => {
     if (!factory || stageDay) return
     buildBook()
-    craftTitle.textContent = size === 3 ? 'Mesa de trabajo' : 'Inventario'
-    craftStatus.textContent = ''
+    const container = kind === 'chest' || kind === 'supply'
+    craftTitle.textContent = CRAFT_TITLES[kind]
+    craftStatus.textContent =
+      kind === 'supply' ? (touch ? 'Toca para coger una pila; mantén para coger de uno en uno' : 'Clic: una pila · Clic derecho: de uno en uno · Mayús: a la mochila') : ''
     ghost = -1
     lastPick.id = -1
     craftBox.hidden = false
     root.classList.add('has-craft')
-    book.hidden = bookPrefs.open === false
+    craftTable.hidden = container
+    craftChest.hidden = !container
+    craftChest.dataset.kind = String(kind)
+    craftChest.setAttribute('aria-label', CRAFT_TITLES[kind])
+    bookToggle.hidden = container
+    book.hidden = container || bookPrefs.open === false
     bookToggle.setAttribute('aria-pressed', String(!book.hidden))
     closeEmotes()
     setPaused(true)

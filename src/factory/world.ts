@@ -12,6 +12,11 @@ const VZ = 83
 // Islas sueltas: el faro al suroeste y el Mundial de Desayunos al noreste
 const ISLE = { x: 7, z: 119, r: 6 }
 const BRUNCH = { x: 120, z: 7, r: 6 }
+// Zonas de obras en las esquinas libres: centro, radio, celda de la isla donde nace el puente y hacia dónde va
+const BUILD_ISLES = [
+  { x: 10, z: 10, r: 24, bridge: [10, 24], dir: [1, 0] },
+  { x: 117, z: 117, r: 24, bridge: [110, 117], dir: [0, -1] },
+]
 
 export const B = {
   AIR: 0,
@@ -69,7 +74,18 @@ export const B = {
   BENCH: 52,
   DOOR: 53,
   DOOR_OPEN: 54,
+  CHEST: 55,
+  TABLE: 56,
+  NIGHTSTAND: 57,
+  CHAIR: 58,
+  SHELF: 59,
+  SUPPLY: 60,
 } as const
+
+// Muebles: se dibujan como modelos y miran hacia quien los pone
+export const FURNITURE: number[] = [B.BENCH, B.CHEST, B.TABLE, B.NIGHTSTAND, B.CHAIR, B.SHELF, B.SUPPLY]
+// Hacia dónde mira el jugador, en cuartos de vuelta
+export const FACING = [[0, -1], [1, 0], [0, 1], [-1, 0]] as const
 
 interface BlockDef {
   color: number
@@ -135,7 +151,20 @@ export const BLOCKS: Record<number, BlockDef> = {
   [B.BENCH]: { color: 0xa8743f, name: 'Mesa de trabajo' },
   [B.DOOR]: { color: 0x9a6b3a, name: 'Puerta de madera' },
   [B.DOOR_OPEN]: { color: 0x9a6b3a, name: 'Puerta de madera' },
+  [B.CHEST]: { color: 0x8a5a2e, name: 'Baúl' },
+  [B.TABLE]: { color: 0xc89a5e, name: 'Mesa' },
+  [B.NIGHTSTAND]: { color: 0x9a6b3a, name: 'Mesita de noche' },
+  [B.CHAIR]: { color: 0xc89a5e, name: 'Silla' },
+  [B.SHELF]: { color: 0x6b4424, name: 'Estantería' },
+  [B.SUPPLY]: { color: 0x9a6b3a, name: 'Almacén', fixed: true },
 }
+
+// Lo que da el almacén de las zonas de obras, sin límite
+export const SUPPLIES = [
+  B.WOOD, B.TIMBER, B.STONE, B.COBBLE, B.BRICK, B.DARK_STONE, B.PLASTER, B.SNOW, B.ICE,
+  B.GLASS, B.ROOF_RED, B.ROOF_BLUE, B.STEEL, B.STEEL_LIGHT, B.STEEL_DARK, B.CHOC, B.CHOC_LIGHT, B.COAL,
+  B.RED, B.CREAM, B.GREEN, B.PURPLE, B.PINK, B.GINGER, B.CANDY, B.GLOW, B.FLOOR_B,
+]
 
 // Lo que puede salir de un regalo sorpresa
 export const LOOT = [B.GOLD, B.TEAL, B.PURPLE, B.RED, B.CREAM, B.BOUNCE, B.GLOW, B.CANDY, B.PINK]
@@ -1205,6 +1234,90 @@ export function generate() {
   coin(BRUNCH.x, G + 12, bz)
   coin(BRUNCH.x + 2, G, BRUNCH.z + 2)
 
+  // Zonas de obras: islas llanas a cuatro celdas de todo lo demás, con puente y un almacén de material sin límite
+  const column = new Uint8Array(W * D)
+  for (let i = 0; i < blocks.length; i++) if (blocks[i]) column[i & (W * D - 1)] = 1
+  const crowded = (x: number, z: number, r: number) => {
+    for (let dz = -r; dz <= r; dz++) {
+      for (let dx = -r; dx <= r; dx++) {
+        const px = x + dx
+        const pz = z + dz
+        if (dx * dx + dz * dz <= r * r && px >= 0 && pz >= 0 && px < W && pz < D && column[px | (pz << 7)]) return true
+      }
+    }
+    return false
+  }
+  const supplies: number[] = []
+  for (const isle of BUILD_ISLES) {
+    const land = new Uint8Array(W * D)
+    const isLand = (x: number, z: number) => x >= 0 && z >= 0 && x < W && z < D && land[x | (z << 7)] === 1
+    for (let z = Math.max(2, isle.z - isle.r - 2); z <= Math.min(D - 3, isle.z + isle.r + 2); z++) {
+      for (let x = Math.max(2, isle.x - isle.r - 2); x <= Math.min(W - 3, isle.x + isle.r + 2); x++) {
+        const a = Math.atan2(z - isle.z, x - isle.x)
+        const edge = isle.r + Math.sin(a * 3 + 1) * 1.2 + Math.sin(a * 7) * 0.6
+        // Junto al borde del mundo la costa ondula para que no quede recta
+        const rim = Math.min(x, z, W - 1 - x, D - 1 - z)
+        const wave = Math.max(0, Math.round(Math.sin((x + z) * 0.45) * 1.3 + Math.sin((x - z) * 1.3) * 0.5))
+        if (Math.hypot(x - isle.x, z - isle.z) <= edge && rim >= 2 + wave && !crowded(x, z, 4)) land[x | (z << 7)] = 1
+      }
+    }
+    for (let i = 0; i < W * D; i++) {
+      if (!land[i]) continue
+      const x = i & 127
+      const z = i >> 7
+      let inner = 6
+      for (let dz = -5; dz <= 5; dz++) {
+        for (let dx = -5; dx <= 5; dx++) if (!isLand(x + dx, z + dz)) inner = Math.min(inner, Math.hypot(dx, dz))
+      }
+      for (let y = Math.max(0, Math.round(7 - (inner - 1) * 1.3)); y < G; y++) {
+        set(x, y, z, y === G - 1 ? B.SNOW : y >= 4 ? B.CHOC : B.STEEL_DARK)
+      }
+    }
+    // Puente de tablones de tres de ancho hasta la isla grande, con una guirnalda en cada entrada
+    const [dx, dz] = isle.dir
+    const [px, pz] = [-dz, dx]
+    let [x, z] = isle.bridge
+    while (isLand(x, z)) {
+      x += dx
+      z += dz
+    }
+    const ex = x - dx
+    const ez = z - dz
+    for (let steps = 0; steps < 12 && !column[x | (z << 7)]; steps++, x += dx, z += dz) {
+      for (let k = -1; k <= 1; k++) set(x + px * k, G - 1, z + pz * k, B.WOOD)
+    }
+    for (const [gx, gz] of [[ex, ez], [x, z]]) {
+      for (const s of [-2, 2]) {
+        fill(gx + px * s, G, gz + pz * s, gx + px * s, G + 2, gz + pz * s, B.TIMBER)
+        set(gx + px * s, G + 3, gz + pz * s, B.GLOW)
+      }
+      strand(gx - px * 1.5 + 0.5, G + 3.9, gz - pz * 1.5 + 0.5, gx + px * 2.5 + 0.5, G + 3.9, gz + pz * 2.5 + 0.5, 0.5)
+    }
+    // Almacén: tres cajones bajo un toldo de caramelo, de cara a quien llega por el puente
+    for (let k = 0; k <= 4; k++) {
+      for (let s = -1; s <= 1; s++) set(ex - dx * k + px * s, G - 1, ez - dz * k + pz * s, B.COBBLE)
+    }
+    const cx = ex - dx * 6
+    const cz = ez - dz * 6
+    const facing = FACING.findIndex(([fx, fz]) => fx === -dx && fz === -dz)
+    for (let k = -1; k <= 1; k++) {
+      set(cx + px * k, G, cz + pz * k, B.SUPPLY)
+      supplies.push(at(cx + px * k, G, cz + pz * k), facing)
+    }
+    for (let j = -1; j <= 1; j++) {
+      for (let k = -2; k <= 2; k++) {
+        set(cx + dx * j + px * k, G - 1, cz + dz * j + pz * k, B.COBBLE)
+        set(cx + dx * j + px * k, G + 3, cz + dz * j + pz * k, B.FRAME_CANDY)
+      }
+    }
+    for (const s of [-2, 2]) {
+      fill(cx + px * s, G, cz + pz * s, cx + px * s, G + 2, cz + pz * s, B.FRAME_WOOD)
+      fill(cx - dx + px * s, G, cz - dz + pz * s, cx - dx + px * s, G + 2, cz - dz + pz * s, B.FRAME_WOOD)
+      set(cx + dx + px * s, G + 2, cz + dz + pz * s, B.GLOW)
+    }
+    strand(cx + dx * 1.5 - px * 1.5 + 0.5, G + 2.95, cz + dz * 1.5 - pz * 1.5 + 0.5, cx + dx * 1.5 + px * 2.5 + 0.5, G + 2.95, cz + dz * 1.5 + pz * 2.5 + 0.5, 0.3, 2)
+  }
+
   const spawn = { x: 64.5, y: G, z: 117.5, yaw: 0 }
   fill(64, G, 117, 64, G + 1, 117, B.AIR)
   // Sitios que el motor necesita conocer: secretos y el centro que rodea el avión
@@ -1255,7 +1368,7 @@ export function generate() {
   // Ruedas del tren: x del eje, altura del buje y cara trasera de los vagones
   const wheels: Vec3[] = [76.5, 82.5, 85.5, 91.5, 98.5, 100.5].map((x) => [x, G + 0.42, 97])
 
-  return { blocks, doors, coins, relics, spawn, spots, lights, wheels }
+  return { blocks, doors, coins, relics, spawn, spots, lights, wheels, supplies }
 }
 
 const flat = { jitter: 0 }
