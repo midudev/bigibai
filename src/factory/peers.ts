@@ -31,6 +31,7 @@ interface PeerVisual {
   labelSprite: Sprite
   labelTex: CanvasTexture | null
   labelMat: SpriteMaterial
+  labelH: number
   emoteSprite: Sprite
   emoteTex: CanvasTexture | null
   emoteMat: SpriteMaterial
@@ -52,6 +53,18 @@ const MAX_PEERS = 32
 const LABEL_DIST_SQ = 36 * 36
 // Con la cámara dentro de otro jugador se ve el interior de su cabeza: mejor no pintarlo
 const INSIDE_SQ = 0.6 * 0.6
+// Press Start 2P a 24 px: cada píxel de la fuente mide 3 px de canvas, igual que PX
+const PX = 3
+const PLATE_FONT = '24px "Pixel", monospace'
+const WORLD_PER_PX = 0.0055
+const NAME_BOTTOM = 2.04
+const EMOTE_GAP = 0.05
+
+interface Plate {
+  tex: CanvasTexture
+  w: number
+  h: number
+}
 
 function shortestAngle(from: number, to: number): number {
   let diff = (to - from + Math.PI) % (Math.PI * 2)
@@ -59,74 +72,113 @@ function shortestAngle(from: number, to: number): number {
   return diff - Math.PI
 }
 
-function makeLabelTexture(name: string, colorIndex: number): CanvasTexture {
-  const palette = PEER_COLORS[colorIndex % PEER_COLORS.length]
-  const canvas = document.createElement('canvas')
-  canvas.width = 256
-  canvas.height = 48
-  const ctx = canvas.getContext('2d')!
-  ctx.clearRect(0, 0, canvas.width, canvas.height)
-
-  ctx.font = 'bold 18px "Pixel", monospace'
-  const text = name.slice(0, 16)
-  const measured = Math.min(220, Math.ceil(ctx.measureText(text).width) + 28)
-  const x = Math.round((canvas.width - measured) / 2)
-  const y = 8
-  const h = 32
-
-  // Caja pixel-art con borde negro y acento del color del jugador
-  ctx.fillStyle = '#06143ad9'
-  ctx.fillRect(x, y, measured, h)
-  ctx.strokeStyle = '#000000'
-  ctx.lineWidth = 4
-  ctx.strokeRect(x + 2, y + 2, measured - 4, h - 4)
-  ctx.fillStyle = palette.badge
-  ctx.fillRect(x + 6, y + 10, 10, 12)
-
-  ctx.fillStyle = '#000000'
-  ctx.textBaseline = 'middle'
-  ctx.fillText(text, x + 24, y + h / 2 + 2)
-  ctx.fillStyle = '#ffffff'
-  ctx.fillText(text, x + 22, y + h / 2)
-
-  const tex = new CanvasTexture(canvas)
-  tex.colorSpace = SRGBColorSpace
-  tex.magFilter = NearestFilter
-  tex.minFilter = NearestFilter
-  return tex
+// Rectángulo con las esquinas recortadas un bloque: el redondeo pixel-art
+function pixelRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, clear = false) {
+  const paint = clear ? ctx.clearRect.bind(ctx) : ctx.fillRect.bind(ctx)
+  paint(x + PX, y, w - PX * 2, h)
+  paint(x, y + PX, w, h - PX * 2)
 }
 
-function makeEmoteTexture(emote: EmoteId): CanvasTexture {
-  const meta = EMOTES.find((e) => e.id === emote)
-  const text = meta?.badge ?? '!'
+function makePlate(opts: {
+  text: string
+  fill: string
+  ink: string
+  shadow: string | null
+  highlight: string
+  base: string
+  chip?: string
+  notch?: boolean
+}): Plate {
   const canvas = document.createElement('canvas')
-  canvas.width = 160
-  canvas.height = 48
   const ctx = canvas.getContext('2d')!
-  ctx.clearRect(0, 0, canvas.width, canvas.height)
+  ctx.font = PLATE_FONT
+  const ref = ctx.measureText('Hgy')
+  const asc = Math.ceil(ref.actualBoundingBoxAscent || 21)
+  const desc = Math.ceil(ref.actualBoundingBoxDescent || 3)
+  const textW = Math.ceil(ctx.measureText(opts.text).width)
+  const chipW = opts.chip ? PX * 6 : 0
+  const snap = (n: number) => Math.ceil(n / PX) * PX
 
-  ctx.font = 'bold 18px "Pixel", monospace'
-  const w = Math.min(148, Math.ceil(ctx.measureText(text).width) + 24)
-  const x = Math.round((canvas.width - w) / 2)
-  const y = 6
-  const h = 32
+  const w = snap(PX * 4 + chipW + textW + PX * 4)
+  const plateH = snap(PX + PX * 2 + asc + desc + PX * 2 + PX)
+  const notchH = opts.notch ? PX * 2 : 0
+  canvas.width = w
+  canvas.height = plateH + notchH
+  ctx.font = PLATE_FONT
 
-  ctx.fillStyle = emote === 'gg' ? '#f8b132' : '#fff7e6'
-  ctx.fillRect(x, y, w, h)
-  ctx.strokeStyle = '#000000'
-  ctx.lineWidth = 4
-  ctx.strokeRect(x + 2, y + 2, w - 4, h - 4)
+  ctx.fillStyle = '#000000'
+  pixelRect(ctx, 0, 0, w, plateH)
+  pixelRect(ctx, PX, PX, w - PX * 2, plateH - PX * 2, true)
+  ctx.fillStyle = opts.fill
+  pixelRect(ctx, PX, PX, w - PX * 2, plateH - PX * 2)
+  ctx.fillStyle = opts.highlight
+  ctx.fillRect(PX * 2, PX, w - PX * 4, PX)
+  ctx.fillStyle = opts.base
+  ctx.fillRect(PX * 2, plateH - PX * 2, w - PX * 4, PX)
 
-  ctx.fillStyle = '#10204a'
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  ctx.fillText(text, canvas.width / 2, y + h / 2 + 1)
+  if (opts.notch) {
+    const c = Math.floor(w / PX / 2) * PX
+    ctx.fillStyle = opts.base
+    ctx.fillRect(c - PX, plateH - PX, PX * 3, PX)
+    ctx.fillRect(c, plateH, PX, PX)
+    ctx.fillStyle = '#000000'
+    ctx.fillRect(c - PX, plateH, PX, PX)
+    ctx.fillRect(c + PX, plateH, PX, PX)
+    ctx.fillRect(c, plateH + PX, PX, PX)
+  }
+
+  const textX = PX * 4 + chipW
+  const baseline = Math.round((plateH - (asc + desc)) / 2 / PX) * PX + asc
+  if (opts.chip) {
+    const top = Math.round((baseline - asc + (asc - PX * 4) / 2) / PX) * PX
+    ctx.fillStyle = '#000000'
+    ctx.fillRect(PX * 4, top, PX * 4, PX * 4)
+    ctx.fillStyle = opts.chip
+    ctx.fillRect(PX * 4, top, PX * 3, PX * 3)
+    ctx.fillStyle = 'rgba(255,255,255,0.55)'
+    ctx.fillRect(PX * 4, top, PX, PX)
+  }
+  ctx.textBaseline = 'alphabetic'
+  if (opts.shadow) {
+    ctx.fillStyle = opts.shadow
+    ctx.fillText(opts.text, textX + PX, baseline + PX)
+  }
+  ctx.fillStyle = opts.ink
+  ctx.fillText(opts.text, textX, baseline)
 
   const tex = new CanvasTexture(canvas)
   tex.colorSpace = SRGBColorSpace
   tex.magFilter = NearestFilter
   tex.minFilter = NearestFilter
-  return tex
+  tex.generateMipmaps = false
+  return { tex, w: canvas.width * WORLD_PER_PX, h: canvas.height * WORLD_PER_PX }
+}
+
+function makeLabelPlate(name: string, colorIndex: number): Plate {
+  const palette = PEER_COLORS[colorIndex % PEER_COLORS.length]
+  return makePlate({
+    text: name.slice(0, 16),
+    fill: 'rgba(8, 20, 54, 0.88)',
+    ink: '#ffffff',
+    shadow: '#000000',
+    highlight: 'rgba(255, 255, 255, 0.14)',
+    base: palette.hex,
+    chip: palette.badge,
+  })
+}
+
+function makeEmotePlate(emote: EmoteId): Plate {
+  const meta = EMOTES.find((e) => e.id === emote)
+  const gold = emote === 'gg'
+  return makePlate({
+    text: meta?.badge ?? '!',
+    fill: gold ? '#f8b132' : '#fff7e6',
+    ink: '#10204a',
+    shadow: null,
+    highlight: gold ? '#ffd77a' : '#ffffff',
+    base: gold ? '#c9791a' : '#e3d3b4',
+    notch: true,
+  })
 }
 
 export function createPeersRenderer(opts: {
@@ -156,7 +208,7 @@ export function createPeersRenderer(opts: {
   const legInst = makeInst(opts.skin.leg, opts.matProp, MAX_PEERS * 2)
   const scarfInst = makeInst(scarfGeo, scarfMat, MAX_PEERS)
 
-  const emoteCache = new Map<EmoteId, CanvasTexture>()
+  const emoteCache = new Map<EmoteId, Plate>()
   const rootM = new Matrix4()
   const localM = new Matrix4()
   const outM = new Matrix4()
@@ -170,26 +222,26 @@ export function createPeersRenderer(opts: {
   const tmpColor = new Color()
   const colorCache = PEER_COLORS.map((p) => new Color(p.hex))
 
-  const getEmoteTex = (emote: EmoteId) => {
-    let tex = emoteCache.get(emote)
-    if (!tex) {
-      tex = makeEmoteTexture(emote)
-      emoteCache.set(emote, tex)
+  const getEmotePlate = (emote: EmoteId) => {
+    let plate = emoteCache.get(emote)
+    if (!plate) {
+      plate = makeEmotePlate(emote)
+      emoteCache.set(emote, plate)
     }
-    return tex
+    return plate
   }
 
   const createVisual = (peer: RemotePeer): PeerVisual => {
     // La textura del nombre se crea bajo demanda la primera vez que el jugador está cerca (< 36 m)
     const labelMat = new SpriteMaterial({ transparent: true, depthTest: true, fog: false })
     const labelSprite = new Sprite(labelMat)
-    labelSprite.scale.set(2.1, 0.4, 1)
+    labelSprite.center.set(0.5, 0)
     labelSprite.visible = false
     group.add(labelSprite)
 
     const emoteMat = new SpriteMaterial({ transparent: true, depthTest: true, fog: false })
     const emoteSprite = new Sprite(emoteMat)
-    emoteSprite.scale.set(1.45, 0.44, 1)
+    emoteSprite.center.set(0.5, 0)
     emoteSprite.visible = false
     group.add(emoteSprite)
 
@@ -198,6 +250,7 @@ export function createPeersRenderer(opts: {
       labelSprite,
       labelTex: null,
       labelMat,
+      labelH: 0,
       emoteSprite,
       emoteTex: null,
       emoteMat,
@@ -213,6 +266,13 @@ export function createPeersRenderer(opts: {
       emote: null,
       emoteTimer: 0,
     }
+  }
+
+  const resetLabel = (visual: PeerVisual) => {
+    if (!visual.labelTex) return
+    visual.labelTex.dispose()
+    visual.labelTex = null
+    visual.labelMat.map = null
   }
 
   const destroyVisual = (visual: PeerVisual) => {
@@ -240,11 +300,7 @@ export function createPeersRenderer(opts: {
       if (existing.name !== peer.name || existing.color !== peer.color) {
         existing.name = peer.name
         existing.color = peer.color
-        if (existing.labelTex) {
-          existing.labelTex.dispose()
-          existing.labelTex = null
-          existing.labelMat.map = null
-        }
+        resetLabel(existing)
       }
     }
   }
@@ -256,16 +312,38 @@ export function createPeersRenderer(opts: {
     return false
   }
 
+  const applyEmote = (visual: PeerVisual, emote: EmoteId) => {
+    const plate = getEmotePlate(emote)
+    const hadMap = visual.emoteMat.map !== null
+    visual.emoteTex = plate.tex
+    visual.emoteMat.map = plate.tex
+    visual.emoteSprite.scale.set(plate.w, plate.h, 1)
+    if (!hadMap) visual.emoteMat.needsUpdate = true
+  }
+
+  // Si la fuente pixel llega después de pintar alguna etiqueta, se repintan con ella
+  let disposed = false
+  if (typeof document !== 'undefined' && document.fonts && !document.fonts.check(PLATE_FONT)) {
+    document.fonts.load(PLATE_FONT).then(
+      () => {
+        if (disposed) return
+        for (const plate of emoteCache.values()) plate.tex.dispose()
+        emoteCache.clear()
+        for (const visual of visuals.values()) {
+          resetLabel(visual)
+          if (visual.emote) applyEmote(visual, visual.emote)
+        }
+      },
+      () => {}
+    )
+  }
+
   const triggerEmote = (id: number, emote: EmoteId) => {
     const visual = visuals.get(id)
     if (!visual) return
     visual.emote = emote
     visual.emoteTimer = EMOTE_DURATION
-    const tex = getEmoteTex(emote)
-    const hadMap = visual.emoteMat.map !== null
-    visual.emoteTex = tex
-    visual.emoteMat.map = tex
-    if (!hadMap) visual.emoteMat.needsUpdate = true
+    applyEmote(visual, emote)
   }
 
   const writeLimb = (
@@ -399,18 +477,22 @@ export function createPeersRenderer(opts: {
         !camPos ||
         (visual.x - camPos.x) * (visual.x - camPos.x) + (visual.z - camPos.z) * (visual.z - camPos.z) < LABEL_DIST_SQ
       if (near && !visual.labelTex) {
-        visual.labelTex = makeLabelTexture(visual.name, visual.color)
-        visual.labelMat.map = visual.labelTex
+        const plate = makeLabelPlate(visual.name, visual.color)
+        visual.labelTex = plate.tex
+        visual.labelH = plate.h
+        visual.labelSprite.scale.set(plate.w, plate.h, 1)
+        visual.labelMat.map = plate.tex
         visual.labelMat.needsUpdate = true
       }
       visual.labelSprite.visible = near
       if (near) {
-        visual.labelSprite.position.set(visual.x, wy + 2.22, visual.z)
+        visual.labelSprite.position.set(visual.x, wy + NAME_BOTTOM, visual.z)
         addBlob(visual.x, visual.y, visual.z, 0.42)
       }
       const showEmote = near && visual.emoteTimer > 0 && visual.emote !== null
       visual.emoteSprite.visible = showEmote
-      if (showEmote) visual.emoteSprite.position.set(visual.x, wy + 2.7 + emoteBob, visual.z)
+      if (showEmote)
+        visual.emoteSprite.position.set(visual.x, wy + NAME_BOTTOM + visual.labelH + EMOTE_GAP + emoteBob, visual.z)
       count++
     }
 
@@ -430,9 +512,10 @@ export function createPeersRenderer(opts: {
   }
 
   const dispose = () => {
+    disposed = true
     for (const visual of visuals.values()) destroyVisual(visual)
     visuals.clear()
-    for (const tex of emoteCache.values()) tex.dispose()
+    for (const plate of emoteCache.values()) plate.tex.dispose()
     emoteCache.clear()
     torsoInst.dispose()
     headInst.dispose()
