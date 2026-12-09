@@ -1,0 +1,13 @@
+{
+  "name": "bigibai-factory-hub",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "cf dev --port 8787",
+    "deploy": "cf deploy"
+  },
+  "devDependencies": {
+    "cf": "^1.0.0",
+    "wrangler": "4.169.1"
+  }
+}

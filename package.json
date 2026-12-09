@@ -8,13 +8,13 @@
     "build": "astro build",
     "preview": "astro preview",
     "astro": "astro",
-    "deploy": "astro build && wrangler deploy",
-    "dev:hub": "wrangler dev --config workers/factory-hub/wrangler.jsonc --port 8787",
-    "deploy:hub": "wrangler deploy --config workers/factory-hub/wrangler.jsonc",
+    "deploy": "cf deploy",
+    "dev:hub": "cd workers/factory-hub && bun run dev",
+    "deploy:hub": "cd workers/factory-hub && bun run deploy",
     "stores": "bun scripts/stores.ts"
   },
   "dependencies": {
-    "@astrojs/cloudflare": "14.4.9",
+    "@astrojs/cloudflare": "15.0.0-beta.6",
     "@astrojs/sitemap": "3.7.6",
     "@supabase/ssr": "0.12.7",
     "@supabase/supabase-js": "2.120.0",
@@ -26,8 +26,10 @@
     "tippy.js": "6.3.7"
   },
   "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.0.1",
     "@types/canvas-confetti": "1.9.0",
     "@types/three": "^0.187.0",
+    "cf": "^1.0.0",
     "typescript": "7.0.2",
     "wrangler": "4.169.1"
   }

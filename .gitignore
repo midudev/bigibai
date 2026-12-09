@@ -29,6 +29,7 @@ pnpm-debug.log*
 
 # cloudflare
 .wrangler/
+.cloudflare/
 .dev.vars*
 
 # local resources
