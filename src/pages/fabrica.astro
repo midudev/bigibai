@@ -134,7 +134,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     <meta name="twitter:image:alt" content={ogImageAlt} />
     <meta name="theme-color" content="#06143a" />
     <script type="application/ld+json" set:html={structuredDataJson} />
-    <link rel="preload" href="/fonts/press-start.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
+    <link rel="preload" href="/fonts/press-start-latin.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
     <link rel="icon" type="image/png" sizes="16x16" href="/cropped-favicon-16x16.png" />
     <link rel="icon" type="image/png" sizes="32x32" href="/cropped-favicon-32x32.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="/cropped-favicon-192x192.png" />
@@ -508,6 +508,13 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     font-family: 'Pixel';
     src: url('/fonts/press-start.woff2') format('woff2');
     font-display: swap;
+    unicode-range: U+0370-052F, U+2200-2211, U+2213-25FF, U+F000-F8FF;
+  }
+  @font-face {
+    font-family: 'Pixel';
+    src: url('/fonts/press-start-latin.woff2') format('woff2');
+    font-display: swap;
+    unicode-range: U+0000-036F, U+1E00-1EFF, U+2000-21FF, U+2212, U+2600-26FF, U+FB00-FB06;
   }
   html,
   body {
@@ -3981,6 +3988,9 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
   const onStage = (event: StageEvent) => {
     if (event.type === 'warp') {
       closeIris()
+    } else if (event.type === 'loadFailed') {
+      openIris()
+      say('No se pudo cargar la fase. Vuelve a cruzar la puerta para reintentarlo.')
     } else if (event.type === 'enter') {
       stageDay = event.day
       stageStart = performance.now()

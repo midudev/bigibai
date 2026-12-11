@@ -1,3 +1,4 @@
+import { buildFigures } from './figures'
 import { buildDecor } from './decor'
 import { buildPorches } from './doors'
 import { CELLS, CHUNKS_COUNT, aimSunRays, createLighting, createMesher, createSunRays, scanRoof } from './terrain'
@@ -5,11 +6,17 @@ import { packGeometry } from './voxels'
 import { D, W, generate } from './world'
 
 export type WorldRequest =
+  | { type: 'figures'; data: Uint8Array; rows: number }
   | { type: 'world'; lowEnd: boolean }
   | { type: 'terrain'; blocks: Uint8Array; sun: [number, number, number] }
 
 self.onmessage = ({ data }: MessageEvent<WorldRequest>) => {
   const transfer: Transferable[] = []
+  if (data.type === 'figures') {
+    const figures = Array.from(buildFigures(data.data, data.rows), geo => packGeometry(geo, transfer))
+    postMessage(figures, { transfer })
+    return
+  }
   if (data.type === 'world') {
     const world = generate()
     const porches = buildPorches(world.doors)

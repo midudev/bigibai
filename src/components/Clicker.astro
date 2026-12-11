@@ -627,6 +627,14 @@ import Button from '@/components/Button.astro'
   @font-face {
     font-family: 'Press Start 2P';
     src: url('/fonts/press-start.woff2') format('woff2');
+    font-display: swap;
+    unicode-range: U+0370-052F, U+2200-2211, U+2213-25FF, U+F000-F8FF;
+  }
+  @font-face {
+    font-family: 'Press Start 2P';
+    src: url('/fonts/press-start-latin.woff2') format('woff2');
+    font-display: swap;
+    unicode-range: U+0000-036F, U+1E00-1EFF, U+2000-21FF, U+2212, U+2600-26FF, U+FB00-FB06;
   }
 
   #choco-game-container {

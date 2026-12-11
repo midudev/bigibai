@@ -52,6 +52,9 @@ export function startWorldWorker(lowEnd: boolean) {
       const copy = blocks.slice()
       return ask<BuiltTerrain>({ type: 'terrain', blocks: copy, sun }, [copy.buffer])
     },
+    figures(data: Uint8Array, rows: number) {
+      return ask<PackedGeometry[]>({ type: 'figures', data, rows })
+    },
     dispose() {
       worker?.terminate()
       worker = null

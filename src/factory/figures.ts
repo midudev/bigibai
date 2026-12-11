@@ -1,56 +1,40 @@
 import type { BufferGeometry } from 'three'
-import { yieldToMain } from './tasks'
 import { Voxels } from './voxels'
 import type { DoorSlot } from './world'
 
-// Alto de las figuras verticales y ancho máximo de las apaisadas, en bloques
+// Alto de la figura en bloques
 const HEIGHT = 2.5
-const MAX_WIDTH = 3.1
-const MAX_DEPTH = 4
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const
 // Todas las caras leen el mismo texel de la textura de ruido: el color sale de la imagen
 const UV_COORD = 0.5 / 16
 // Luz de farola que reciben de noche aunque no tengan una cerca
 const LIT = 0.5
 
-// La figura de chocolate de cada día, de imagen a relieve de vóxeles: más gruesa en el centro, como el chocolate moldeado
-let reader: CanvasRenderingContext2D | null = null
-
-export async function loadFigure(day: number, rows: number) {
-  const img = new Image()
-  img.src = `/2026/chocolates/mini/${day}.webp`
-  await img.decode()
-  await yieldToMain()
-  const voxel = HEIGHT / rows
-  const k = Math.min(rows / img.naturalHeight, MAX_WIDTH / voxel / img.naturalWidth)
-  const w = Math.max(1, Math.round(img.naturalWidth * k))
-  const h = Math.max(1, Math.round(img.naturalHeight * k))
-  const g = (reader ??= document.createElement('canvas').getContext('2d', { willReadFrequently: true })!)
-  g.canvas.width = w
-  g.canvas.height = h
-  g.drawImage(img, 0, 0, w, h)
-  return buildFigure(g.getImageData(0, 0, w, h).data, w, h, voxel)
+// scripts/figures.py calcula tamaño, color y relieve. El bit alto marca tramos transparentes.
+export function* buildFigures(data: Uint8Array, rows: number) {
+  let offset = 0
+  while (offset < data.length) {
+    const w = data[offset++]
+    const h = data[offset++]
+    const cells = new Uint8Array(w * h * 4)
+    for (let i = 0; i < cells.length;) {
+      const depth = data[offset++]
+      if (depth & 128) {
+        i += (depth & 127) * 4
+        continue
+      }
+      cells[i++] = data[offset++]
+      cells[i++] = data[offset++]
+      cells[i++] = data[offset++]
+      cells[i++] = depth
+    }
+    yield buildFigure(cells, w, h, HEIGHT / rows)
+  }
 }
 
-function buildFigure(px: Uint8ClampedArray, w: number, h: number, size: number): BufferGeometry {
-  const solid = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < h && px[(y * w + x) * 4 + 3] >= 128
-
-  // Distancia al borde para dar volumen
-  const dist = new Float32Array(w * h)
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) dist[y * w + x] = solid(x, y) ? Infinity : 0
-  }
-  const pass = (x: number, y: number, dx: number, dy: number) => {
-    const i = y * w + x
-    if (!dist[i]) return
-    const at = (nx: number, ny: number) => (nx < 0 || ny < 0 || nx >= w || ny >= h ? 0 : dist[ny * w + nx])
-    dist[i] = Math.min(dist[i], at(x - dx, y) + 1, at(x, y - dy) + 1, at(x - dx, y - dy) + 1.4, at(x + dx, y - dy) + 1.4)
-  }
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) pass(x, y, 1, 1)
-  for (let y = h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--) pass(x, y, -1, -1)
+function buildFigure(px: Uint8Array, w: number, h: number, size: number): BufferGeometry {
   const depth = (x: number, y: number) =>
-    solid(x, y) ? Math.min(MAX_DEPTH, Math.max(1, Math.round(1.4 * Math.sqrt(dist[y * w + x])))) : 0
-
+    x >= 0 && y >= 0 && x < w && y < h ? px[(y * w + x) * 4 + 3] : 0
   const vox = new Voxels()
   const hw = (w * size) / 2
   const emitSide = (

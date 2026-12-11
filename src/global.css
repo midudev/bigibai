@@ -22,6 +22,15 @@
   font-weight: normal;
   font-style: normal;
   font-display: swap;
+  unicode-range: U+0370-052F, U+2200-2211, U+2213-25FF, U+F000-F8FF;
+}
+@font-face {
+  font-family: 'Century';
+  src: url('/fonts/century-latin.woff2') format('woff2');
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-036F, U+1E00-1EFF, U+2000-21FF, U+2212, U+2600-26FF, U+FB00-FB06;
 }
 @font-face {
   font-family: 'Century';
@@ -29,13 +38,24 @@
   font-weight: bold;
   font-style: normal;
   font-display: swap;
+  unicode-range: U+0370-052F, U+2200-2211, U+2213-25FF, U+F000-F8FF;
 }
 @font-face {
+  font-family: 'Century';
+  src: url('/fonts/century-bold-latin.woff2') format('woff2');
+  font-weight: bold;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-036F, U+1E00-1EFF, U+2000-21FF, U+2212, U+2600-26FF, U+FB00-FB06;
+}
+
+@font-face {
   font-family: 'Heavy';
-  src: url('/fonts/heavy.woff2') format('woff2');
+  src: url('/fonts/heavy-latin.woff2') format('woff2');
   font-weight: normal;
   font-style: normal;
   font-display: swap;
+  unicode-range: U+0000-036F, U+1E00-1EFF, U+2000-21FF, U+2212, U+2600-26FF, U+FB00-FB06;
 }
 
 html {

@@ -1,4 +1,4 @@
-import { mulberry32 } from './voxels'
+import { Voxels, mulberry32 } from './voxels'
 import { B, D, H, W, at } from './world'
 
 export type StageKind = 'parkour' | 'climb' | 'maze' | 'hunt' | 'horde' | 'rain' | 'balloon' | 'ramp' | 'freeze' | 'run' | 'boss' | 'ships'
@@ -235,6 +235,28 @@ const PLAN: Plan[] = [
     look: [B.STEEL_DARK, B.FLOOR_A, B.RED],
   },
 ]
+
+export const stagePlan = (day: number) => PLAN[day - 1]
+
+const glow = { glow: true }
+export const heldModels = {
+  sword: () => {
+    const sword = new Voxels(41)
+    sword.box(-0.04, 0, -0.02, 0.08, 0.7, 0.04, 0xdfe8ff, glow)
+    sword.box(-0.02, 0.7, -0.02, 0.04, 0.06, 0.04, 0xdfe8ff, glow)
+    sword.box(-0.14, -0.05, -0.04, 0.28, 0.06, 0.08, 0xf8b132)
+    sword.box(-0.035, -0.26, -0.03, 0.07, 0.21, 0.06, 0x5a3320)
+    return sword.build()
+  },
+  snow: () => {
+    const blaster = new Voxels(42)
+    blaster.box(-0.07, -0.07, -0.42, 0.14, 0.14, 0.42, 0x3a74c4)
+    blaster.box(-0.09, -0.09, -0.5, 0.18, 0.18, 0.1, 0xe8f1ff)
+    blaster.box(-0.05, -0.24, -0.1, 0.1, 0.18, 0.1, 0x14306b)
+    blaster.box(-0.06, 0.07, -0.3, 0.12, 0.08, 0.16, 0x21c7b0, glow)
+    return blaster.build()
+  },
+}
 
 export function buildStage(day: number): StageDef {
   const plan = PLAN[day - 1]

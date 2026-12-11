@@ -3,11 +3,9 @@ import {
   SRGBColorSpace, Sprite, SpriteMaterial, Vector3,
 } from 'three'
 import type { BufferGeometry, Material, Scene } from 'three'
-import { BOSSES, createBoss, type BossState, type Target } from './bosses'
-import { createBoxing } from './boxing'
+import type { BossState, Target } from './bosses'
+import type { createBoxing } from './boxing'
 import { buildOni, createKoiTrail } from './koi'
-import { createRunner } from './runner'
-import { createShmup } from './shmup'
 import { DAMAGE } from './stats'
 import { Voxels } from './voxels'
 import type { Cookie, StageDef } from './stages'
@@ -573,22 +571,6 @@ const MODEL_BUILDERS = {
     lake.box(-22, -0.4, -22, 44, 0.4, 44, 0x6b3620, flat)
     return lake.build()
   },
-  sword: () => {
-    const sword = new Voxels(41)
-    sword.box(-0.04, 0, -0.02, 0.08, 0.7, 0.04, 0xdfe8ff, glow)
-    sword.box(-0.02, 0.7, -0.02, 0.04, 0.06, 0.04, 0xdfe8ff, glow)
-    sword.box(-0.14, -0.05, -0.04, 0.28, 0.06, 0.08, 0xf8b132)
-    sword.box(-0.035, -0.26, -0.03, 0.07, 0.21, 0.06, 0x5a3320)
-    return sword.build()
-  },
-  blaster: () => {
-    const blaster = new Voxels(42)
-    blaster.box(-0.07, -0.07, -0.42, 0.14, 0.14, 0.42, 0x3a74c4)
-    blaster.box(-0.09, -0.09, -0.5, 0.18, 0.18, 0.1, 0xe8f1ff)
-    blaster.box(-0.05, -0.24, -0.1, 0.1, 0.18, 0.1, 0x14306b)
-    blaster.box(-0.06, 0.07, -0.3, 0.12, 0.08, 0.16, 0x21c7b0, glow)
-    return blaster.build()
-  },
   seed: () => {
     const seed = new Voxels(46)
     const shell = 0x2b2b33
@@ -650,13 +632,11 @@ const MARKERS = 20
 const BEAMS = 2
 const BEAM_SEGMENTS = 14
 
-export function createStage(ctx: StageCtx, def: StageDef, models: Models) {
-  if (def.kind === 'ships') return createShmup(ctx, def)
-  if (def.kind === 'run') return createRunner(ctx, def)
-  return createGround(ctx, def, models)
-}
-
-function createGround(ctx: StageCtx, def: StageDef, models: Models) {
+export function createGround(
+  ctx: StageCtx, def: StageDef, models: Models,
+  bosses?: typeof import('./bosses'), boxing?: typeof createBoxing
+) {
+  const bossInfo = def.boss && bosses ? bosses.BOSSES[def.boss] : null
   const { pos, vel } = ctx.player
   // Bichos y trastos van más deprisa en las últimas casillas
   const hard = 1 + def.level * 0.35
@@ -2217,12 +2197,12 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
   }
   const spawnDebris = (cx: number, cy: number, cz: number, r: number, isKing: boolean) => {
     if (!debris.length || !def.boss) return
-    const base = new Color(BOSSES[def.boss].hex)
+    const base = new Color(bossInfo!.hex)
     const dark = base.clone().multiplyScalar(0.55).getHex()
     const light = base.clone().lerp(new Color(0xffffff), 0.35).getHex()
     const palette = isKing
       ? [0x24242c, 0x33333d, 0xff5a1f, 0xff8a2a, 0xf8b132, 0xc8323c, 0xfff6d0]
-      : [BOSSES[def.boss].hex, BOSSES[def.boss].hex, dark, light, 0xf8b132, 0xff8a2a, 0xfff6d0]
+      : [bossInfo!.hex, bossInfo!.hex, dark, light, 0xf8b132, 0xff8a2a, 0xfff6d0]
     for (let i = 0; i < debris.length; i++) {
       const a = Math.random() * Math.PI * 2
       const elev = (Math.random() - 0.15) * Math.PI * 0.65
@@ -2368,7 +2348,7 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
     pop(bossTarget.x, bossTarget.y + bossTarget.r * 0.9, bossTarget.z, amount, big)
     ctx.shake(big ? 0.22 : 0.12)
     ctx.sound('hit')
-    ctx.burst(bossTarget.x - 0.5, bossTarget.y, bossTarget.z - 0.5, BOSSES[def.boss!].hex, big ? 16 : 8)
+    ctx.burst(bossTarget.x - 0.5, bossTarget.y, bossTarget.z - 0.5, bossInfo!.hex, big ? 16 : 8)
     showBoss()
     if (boss.hp > 0.001) return
     boss.hp = 0
@@ -2402,8 +2382,8 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
     ctx.sound('roar')
     ctx.sound('bossdown')
     ctx.shake(0.8)
-    ctx.burst(death.x - 0.5, death.cy, death.z - 0.5, BOSSES[def.boss!].hex, 20)
-    ctx.say(`GG. ${BOSSES[def.boss!].lines[2]}`)
+    ctx.burst(death.x - 0.5, death.cy, death.z - 0.5, bossInfo!.hex, 20)
+    ctx.say(`GG. ${bossInfo!.lines[2]}`)
   }
   const touch = (r: number, top: number, harmless = false, ox = 0, oz = 0) => {
     const x = boss.x + ox
@@ -2431,11 +2411,11 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
     ? createKoiTrail({ ctx, models, add, fire, targets, switched, pop })
     : null
   let battleStart = 0
-  if (def.boss && bossMesh) {
+  if (def.boss && bossMesh && bosses && bossInfo) {
     // Los jefes aguantan más cada casilla, al ritmo al que sube la fuerza; uvas y goles van contados
-    const { hp } = BOSSES[def.boss]
+    const { hp } = bossInfo
     boss.hp = boss.max = def.boss === 'clock' || def.boss === 'keeper' ? hp : Math.round(hp * (1 + (def.day - 1) * 0.04)) * DAMAGE
-    think = createBoss({
+    think = bosses.createBoss({
       ctx, def, models, arena, boss, mesh: bossMesh, target: bossTarget, now: () => time,
       add, damage, fire, shock, warn, zap, beam, touch, stayInside,
       aim: (target) => targets.push(target),
@@ -2494,7 +2474,7 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
       boss.dying -= dt
       death.elapsed += dt
       const isKing = def.boss === 'king'
-      const bossHex = BOSSES[def.boss!].hex
+      const bossHex = bossInfo!.hex
       if (!death.detonated) {
         const u = Math.min(1, death.elapsed / death.detonateAt)
         const lift = Math.pow(u, 1.45) * (isKing ? 1.5 : 1.05)
@@ -2629,7 +2609,7 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
       return
     }
     if (ended) return
-    const { lines } = BOSSES[def.boss!]
+    const { lines } = bossInfo!
     if ((taunts === 0 && time - battleStart > 4.4) || (taunts === 1 && boss.hp < boss.max / 2)) {
       if (lines[taunts]) ctx.say(`«${lines[taunts]}»`)
       taunts++
@@ -2652,7 +2632,8 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
   let fight: ReturnType<typeof createBoxing> | null = null
   let lostEarlier = def.pond?.lost ?? 0
   const startRing = (retry: boolean) => {
-    fight = createBoxing({
+    if (!boxing) throw new Error('Falta el módulo del ring')
+    fight = boxing({
       ctx, def, pop, finish, retry,
       clear: () => {
         clearHazards()
@@ -2891,4 +2872,7 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
   }
 }
 
-export type StageRuntime = ReturnType<typeof createStage>
+export type StageRuntime =
+  | ReturnType<typeof createGround>
+  | ReturnType<typeof import('./runner').createRunner>
+  | ReturnType<typeof import('./shmup').createShmup>

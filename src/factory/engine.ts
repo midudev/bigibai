@@ -55,10 +55,14 @@ import { buildCounterStreamer, buildGalletin, buildSanta, buildSouthStreamer, bu
 import { Voxels, mulberry32, unpackGeometry } from './voxels'
 import { DAMAGE, SPEED_STEP, STRENGTH_STEP, shieldTime, type PlayerStats } from './stats'
 import type { StageDef, StageKind, Weapon } from './stages'
-import type { Models, StageCtx, StageHud, StageRuntime, StageSound } from './actors'
+import { createStageLoader } from './stage-loader'
+import type { StageCtx, StageHud, StageRuntime, StageSound } from './actors'
 import type { RingView } from './boxing'
 import { createPeersRenderer } from './peers'
-import { figureAnchor, loadFigure } from './figures'
+import { buildFigures, figureAnchor } from './figures'
+import previewRelief from './reliefs/chocolate-20.bin?url'
+import mobileRelief from './reliefs/chocolate-24.bin?url'
+import fullRelief from './reliefs/chocolate-32.bin?url'
 import { wait, yieldToMain } from './tasks'
 import { startWorldWorker } from './world-client'
 import {
@@ -121,6 +125,7 @@ export interface InventoryView {
 export type CraftKind = 2 | 3 | 'chest' | 'supply'
 export type StageEvent =
   | { type: 'warp'; day: number }
+  | { type: 'loadFailed' }
   | { type: 'enter'; day: number; title: string; intro: string; weapon: Weapon; kind: StageKind; boss: boolean }
   | { type: 'hud'; hud: StageHud }
   | { type: 'hurt' }
@@ -671,32 +676,7 @@ export async function createFactory(opts: FactoryOptions) {
     cube.box(-0.5, -0.5, -0.5, 1, 1, 1, 0xffffff)
     return cube.build()
   })()
-  type StageBundle = {
-    buildStage: typeof import('./stages').buildStage
-    createStage: typeof import('./actors').createStage
-    disposeModels: typeof import('./actors').disposeModels
-    disposeShmupModels: typeof import('./shmup').disposeShmupModels
-    models: Models
-  }
-  let stageBundle: StageBundle | null = null
-  let stageBundlePromise: Promise<StageBundle> | null = null
-  const loadStageBundle = () => {
-    stageBundlePromise ??= Promise.all([
-      import('./stages'),
-      import('./actors'),
-      import('./shmup'),
-    ]).then(([stagesMod, actorsMod, shmupMod]) => {
-      stageBundle = {
-        buildStage: stagesMod.buildStage,
-        createStage: actorsMod.createStage,
-        disposeModels: actorsMod.disposeModels,
-        disposeShmupModels: shmupMod.disposeShmupModels,
-        models: actorsMod.buildModels(),
-      }
-      return stageBundle
-    })
-    return stageBundlePromise
-  }
+  const stages = createStageLoader()
   const disposables: { dispose: () => void }[] = [
     shadowTarget,
     shadowTarget.depthTexture,
@@ -735,7 +715,7 @@ export async function createFactory(opts: FactoryOptions) {
   const world = built?.world ?? generate()
   const hubBlocks = world.blocks
   const SPOT = world.spots
-  const original = hubBlocks.slice()
+  const original = preview ? hubBlocks : hubBlocks.slice()
   const save = preview ? null : readSave()
   const edits = new Map<number, number>()
   if (save) {
@@ -831,7 +811,7 @@ export async function createFactory(opts: FactoryOptions) {
   // Luz de farolas, ventanas y guirnaldas por celdas, y un destello en cada cara a la vista
   const CELLS = hubBlocks.length
   const hubLightVol = new Uint8Array(CELLS)
-  const stageLightVol = new Uint8Array(CELLS)
+  let stageLightVol: Uint8Array<ArrayBuffer> | undefined
   let lightVol = hubLightVol
   const lightTex = new Data3DTexture(lightVol, W, D, H)
   lightTex.format = RedFormat
@@ -918,10 +898,12 @@ export async function createFactory(opts: FactoryOptions) {
     glowGeo.setAttribute('color', new BufferAttribute(new Float32Array(tints), 3))
   }
 
-  const lighting = createLighting()
+  // Si el worker ya ha creado el terreno, no hace falta duplicar sus buffers hasta la primera edición.
+  let lighting: ReturnType<typeof createLighting> | undefined
   const computeLight = (x0 = 0, y0 = 0, z0 = 0, x1 = W - 1, y1 = H - 1, z1 = D - 1) => {
     const fullHub = blocks === hubBlocks && x0 <= 0 && y0 <= 0 && z0 <= 0 && x1 >= W - 1 && y1 >= H - 1 && z1 >= D - 1
     if (fullHub) hubGlowCells.clear()
+    lighting ??= createLighting()
     lighting(blocks, lightVol, fullHub ? hubGlowCells : null, x0, y0, z0, x1, y1, z1)
     if (fullHub) hubGlowsIndexed = true
     lightTex.needsUpdate = true
@@ -930,7 +912,7 @@ export async function createFactory(opts: FactoryOptions) {
     x < 0 || y < 0 || z < 0 || x >= W || y >= H || z >= D ? 0 : lightVol[x | (z << 7) | (y << 14)]
 
   const hubRoof = new Int8Array(W * D).fill(-1)
-  const stageRoof = new Int8Array(W * D).fill(-1)
+  let stageRoof: Int8Array<ArrayBuffer> | undefined
   let roof = hubRoof
   let hubTop = 0
   let top = 0
@@ -942,7 +924,7 @@ export async function createFactory(opts: FactoryOptions) {
   const sunDir = new Vector3(0, 1, 0)
   const hubSunDir = new Vector3(0, 1, 0)
   const hubSunVol = new Uint8Array(CELLS)
-  const stageSunVol = new Uint8Array(CELLS)
+  let stageSunVol: Uint8Array<ArrayBuffer> | undefined
   let sunVol = hubSunVol
   const sunRays = createSunRays()
   const setSun = (dir: Vector3) => {
@@ -990,7 +972,7 @@ export async function createFactory(opts: FactoryOptions) {
     light.uSunDir.value.copy(sunDir)
     for (let ci = 0; ci < chunks.length; ci++) pending.add(ci)
   }
-  const mesher = createMesher()
+  let mesher: ReturnType<typeof createMesher> | undefined
   const chunkGeometry = (a: ChunkArrays) => {
     const geo = new BufferGeometry()
     geo.setAttribute('position', new BufferAttribute(a.position, 3))
@@ -1012,8 +994,10 @@ export async function createFactory(opts: FactoryOptions) {
     }
     if (arrays) chunks[ci] = castShadow(fixed(new Mesh(chunkGeometry(arrays), mat), terrainGroup))
   }
-  const buildChunk = (ci: number) =>
+  const buildChunk = (ci: number) => {
+    mesher ??= createMesher()
     placeChunk(ci, mesher({ blocks, roof, top, snowCaps: blocks === hubBlocks, sun: sunRays, sunVol }, ci))
+  }
 
   // Chocolate fundido: una sola malla con la textura en movimiento (solo en la fábrica)
   let liquid: Mesh | null = null
@@ -1502,7 +1486,7 @@ export async function createFactory(opts: FactoryOptions) {
     matProp
   )))
   doorBatch.frustumCulled = false
-  doorBatch.perObjectFrustumCulled = false
+  doorBatch.perObjectFrustumCulled = true
   doorBatch.sortObjects = false
   const doorLeaves: { index: number; mirror: boolean }[][] = slots.map(() => [])
   slots.forEach((_slot, i) => {
@@ -1837,7 +1821,7 @@ export async function createFactory(opts: FactoryOptions) {
   const bootX = save?.p?.length === 5 && save.p.every(Number.isFinite) ? save.p[0] : world.spawn.x
   const bootZ = save?.p?.length === 5 && save.p.every(Number.isFinite) ? save.p[2] : world.spawn.z
   const terrain = built && builder ? await builder.terrain(hubBlocks, [sunDir.x, sunDir.y, sunDir.z]) : null
-  builder?.dispose()
+  if (!terrain || lite) builder?.dispose()
   if (terrain) {
     pending.clear()
     lightVol.set(terrain.lightVol)
@@ -1864,7 +1848,7 @@ export async function createFactory(opts: FactoryOptions) {
   const propIndices = propGeos.reduce((s, g) => s + g.index!.count, 0)
   const propBatch = castShadow(fixed(new BatchedMesh(propMaxInst, propVerts, propIndices, matProp)))
   propBatch.frustumCulled = false
-  propBatch.perObjectFrustumCulled = false
+  propBatch.perObjectFrustumCulled = true
   propBatch.sortObjects = false
   const gGift = propBatch.addGeometry(props.gift)
   const gRibbon = propBatch.addGeometry(props.ribbon)
@@ -1943,25 +1927,40 @@ export async function createFactory(opts: FactoryOptions) {
     p.set(f.x, f.y + (reducedMotion ? 0 : Math.sin(time * 1.4 + i) * 0.1), f.z)
     figureBatch.setMatrixAt(id, m4.compose(p, q, one))
   }
-  if (!lite) void Promise.allSettled(slots.map((slot) => loadFigure(slot.day, preview ? 20 : lowEnd ? 24 : 32))).then((results) => {
-    const geos = results.map((r) => (r.status === 'fulfilled' ? r.value : null))
-    const ready = geos.filter((geo) => geo !== null)
-    if (disposed || !ready.length) {
-      for (const geo of ready) geo.dispose()
-      return
+  const figureAbort = new AbortController()
+  const loadFigures = async () => {
+    const rows = preview ? 20 : lowEnd ? 24 : 32
+    const response = await fetch(preview ? previewRelief : lowEnd ? mobileRelief : fullRelief, { signal: figureAbort.signal })
+    if (!response.ok || disposed) return
+    const data = new Uint8Array(await response.arrayBuffer())
+    const packed = await builder?.figures(data, rows)
+    if (disposed) return
+    const geos: BufferGeometry[] = []
+    if (packed) {
+      for (const geo of packed) geos.push(unpackGeometry(geo))
+    } else {
+      for (const geo of buildFigures(data, rows)) {
+        geos.push(geo)
+        await yieldToMain()
+        if (disposed) return
+      }
     }
-    const verts = ready.reduce((sum, geo) => sum + geo.attributes.position.count, 0)
-    const indices = ready.reduce((sum, geo) => sum + geo.index!.count, 0)
-    const batch = castShadow(fixed(new BatchedMesh(ready.length, verts, indices, matProp), figures))
+    const verts = geos.reduce((sum, geo) => sum + geo.attributes.position.count, 0)
+    const indices = geos.reduce((sum, geo) => sum + geo.index!.count, 0)
+    const batch = castShadow(fixed(new BatchedMesh(geos.length, verts, indices, matProp), figures))
     batch.frustumCulled = false
-    geos.forEach((geo, i) => {
+    slots.forEach((slot, i) => {
+      const geo = geos[slot.day - 1]
       if (!geo) return
       figureSpots[i] = figureAnchor(slots[i], geo, blockedAt)
       figureIds[i] = batch.addInstance(batch.addGeometry(geo))
       geo.dispose()
     })
     figureBatch = batch
-  })
+  }
+  if (!lite) void loadFigures()
+    .catch(error => { if (!disposed) console.warn('No se pudieron cargar las chocolatinas', error) })
+    .finally(() => builder?.dispose())
 
   const peers = skin
     ? createPeersRenderer({ skin, matProp, castShadow, reducedMotion: opts.reducedMotion })
@@ -2210,16 +2209,18 @@ export async function createFactory(opts: FactoryOptions) {
     return y
   }
 
-  const doorModels = castShadow(fixed(new InstancedMesh(buildDoorPanel(), matProp, MAX_DOORS)))
+  const doorModels = preview ? null : castShadow(fixed(new InstancedMesh(buildDoorPanel(), matProp, MAX_DOORS)))
+  const playerPanels = doorModels ? [doorModels] : []
   const furnitureModels = new Map(
-    FURNITURE.map((type) => [type, castShadow(fixed(new InstancedMesh(FURNITURE_MODELS[type].build(), matProp, MAX_FURNITURE)))])
+    FURNITURE.filter(type => !preview || world.furniture.some((index, i) => i % 2 === 0 && hubBlocks[index] === type))
+      .map((type) => [type, castShadow(fixed(new InstancedMesh(FURNITURE_MODELS[type].build(), matProp, MAX_FURNITURE)))])
   )
-  for (const mesh of [doorModels, ...furnitureModels.values()]) {
+  for (const mesh of [...playerPanels, ...furnitureModels.values()]) {
     mesh.count = 0
     mesh.frustumCulled = false
     disposables.push(mesh.geometry)
   }
-  const hubObjects: Object3D[] = [doorModels, ...furnitureModels.values(), doorBatch, porches, decor, bulbs, portals, beacon, numbers, propBatch, figures, galletin, yeti, judge, breakfast, ...streamers.map((s) => s.group), santa, peers.group]
+  const hubObjects: Object3D[] = [...playerPanels, ...furnitureModels.values(), doorBatch, porches, decor, bulbs, portals, beacon, numbers, propBatch, figures, galletin, yeti, judge, breakfast, ...streamers.map((s) => s.group), santa, peers.group]
 
   // Sombras de contacto: un disco pixelado bajo cada personaje, todos en una sola malla
   const BLOBS = 96
@@ -2485,19 +2486,21 @@ export async function createFactory(opts: FactoryOptions) {
   const furnitureAt = new Vector3()
   const furnitureScale = new Vector3(1, 1, 1)
   const syncFurniture = () => {
-    let n = 0
-    for (const index of playerDoors.keys()) {
-      const { fx, fz, sx, sz, open, dx, dz } = doorSide(index)
-      const off = 0.5 - DOOR_T / 2
-      // El pomo va hacia el canto libre: lejos de la bisagra si está cerrada y hacia delante si está abierta
-      const hx = open ? fx : -sx
-      const hz = open ? fz : -sz
-      furnitureTurn.setFromAxisAngle(UP, Math.atan2(-hz, hx))
-      furnitureAt.set((index & 127) + 0.5 + dx * off, index >> 14, ((index >> 7) & 127) + 0.5 + dz * off)
-      doorModels.setMatrixAt(n++, furnitureMatrix.compose(furnitureAt, furnitureTurn, furnitureScale))
+    if (doorModels) {
+      let n = 0
+      for (const index of playerDoors.keys()) {
+        const { fx, fz, sx, sz, open, dx, dz } = doorSide(index)
+        const off = 0.5 - DOOR_T / 2
+        // El pomo va hacia el canto libre: lejos de la bisagra si está cerrada y hacia delante si está abierta
+        const hx = open ? fx : -sx
+        const hz = open ? fz : -sz
+        furnitureTurn.setFromAxisAngle(UP, Math.atan2(-hz, hx))
+        furnitureAt.set((index & 127) + 0.5 + dx * off, index >> 14, ((index >> 7) & 127) + 0.5 + dz * off)
+        doorModels.setMatrixAt(n++, furnitureMatrix.compose(furnitureAt, furnitureTurn, furnitureScale))
+      }
+      doorModels.count = n
+      doorModels.instanceMatrix.needsUpdate = true
     }
-    doorModels.count = n
-    doorModels.instanceMatrix.needsUpdate = true
     const counts = new Map<number, number>()
     for (const [index, facing] of furniture) {
       const type = hubBlocks[index]
@@ -2811,8 +2814,7 @@ export async function createFactory(opts: FactoryOptions) {
   }
   const setHand = () => {
     const weapon = stage?.def.weapon
-    const models = stageBundle?.models
-    hand.geometry = weapon === 'sword' && models ? models.sword : weapon === 'snow' && models ? models.blaster : handCubeGeo
+    hand.geometry = weapon && weapon !== 'ship' ? stages.held(weapon) : handCubeGeo
     const holding = weapon !== 'ship' && (!!weapon || !!inv.held())
     hand.visible = holding && !view
     matHand.color.set(weapon ? 0xffffff : (BLOCKS[inv.held()?.type ?? 0]?.color ?? 0xffffff))
@@ -2915,11 +2917,24 @@ export async function createFactory(opts: FactoryOptions) {
     },
     call: (text) => opts.onStage({ type: 'call', text }),
   }
-  let stageLoadGen = 0
+  let loadingStage = false
   const enterStage = async (day: number, ring = false, pond?: StageDef['pond']) => {
-    const gen = ++stageLoadGen
-    const bundle = stageBundle ?? (await loadStageBundle())
-    if (disposed || gen !== stageLoadGen) return
+    if (loadingStage) return false
+    loadingStage = true
+    let bundle
+    try {
+      bundle = await stages.load(day)
+    } catch (error) {
+      if (!disposed) {
+        console.warn('No se pudo cargar la fase', error)
+        faceDoor(slots[byDay.get(day)!])
+        opts.onStage({ type: 'loadFailed' })
+      }
+      return false
+    } finally {
+      loadingStage = false
+    }
+    if (disposed) return false
     persist()
     stage?.run.dispose()
     const def = bundle.buildStage(day)
@@ -2938,11 +2953,14 @@ export async function createFactory(opts: FactoryOptions) {
     blocks = def.blocks
     chunks = stageChunks
     terrainGroup = stageTerrain
+    stageLightVol ??= new Uint8Array(CELLS)
+    stageRoof ??= new Int8Array(W * D).fill(-1)
+    stageSunVol ??= new Uint8Array(CELLS)
     lightVol = stageLightVol
     roof = stageRoof
     sunVol = stageSunVol
     glowGeo = stageGlowGeo
-    lightTex.image.data = stageLightVol
+    lightTex.image.data = lightVol
     stageTerrain.visible = def.bounds !== null
     stageGlows.visible = def.bounds !== null
     stageHour = def.hour
@@ -2974,11 +2992,12 @@ export async function createFactory(opts: FactoryOptions) {
       check: new Vector3(def.spawn.x, def.spawn.y, def.spawn.z),
       over: false,
     }
-    stage.run = bundle.createStage(stageCtx, def, bundle.models)
+    stage.run = bundle.start(stageCtx, def)
     shadowDirty = true
     setHand()
     opts.onStage({ type: 'enter', day, title: def.title, intro: def.intro, weapon: def.weapon, kind: def.kind, boss: (!!def.boss && (def.boss !== 'dragon' || !!pond)) || def.kind === 'horde' || def.kind === 'hunt' || def.ships === 4 })
     emitHud({})
+    return true
   }
   const leaveStage = () => {
     if (!stage) return
@@ -3749,12 +3768,12 @@ export async function createFactory(opts: FactoryOptions) {
       if (!isOpen(slot.day) || Math.abs(doorAngle[i] - OPEN_ANGLE) > 0.15 || Math.abs(pos.y - slot.y) > 1) continue
       const dx = pos.x - slot.cx
       const dz = pos.z - slot.cz
+      if (dx * dx + dz * dz < 36) stages.preload(slot.day)
       const front = dx * slot.nx + dz * slot.nz
       if (front < -0.6 || front > 1.2 || Math.abs(dx * slot.nz - dz * slot.nx) > slot.w / 2 + 0.3) continue
       warp = 0.5
       warpDay = slot.day
       vel.set(0, 0, 0)
-      void loadStageBundle()
       opts.onStage({ type: 'warp', day: warpDay })
       break
     }
@@ -3812,13 +3831,23 @@ export async function createFactory(opts: FactoryOptions) {
     await compileShaders()
   }
 
-  let renderFrame = 0
-  const renderShadows = () => {
+  let lastShadow = -Infinity
+  const shadowEye = new Vector3()
+  const shadowRotation = new Quaternion()
+  const renderShadows = (now: number) => {
     light.uShadowOn.value = shadows && !flying() ? 1 : 0
     blobMat.opacity = light.uShadowOn.value ? 0.3 : 0.45
     if (!light.uShadowOn.value) return
-    if ((paused || (preview && !flyState)) && !shadowDirty && renderFrame % 6 !== 0) return
-    if (isMobile && !shadowDirty && renderFrame % 2 !== 0) return
+    // Mantén las sombras al día al mover la cámara o editar bloques. En reposo basta con animarlas.
+    const movingCamera = camera.position.distanceToSquared(shadowEye) > 0.0004 ||
+      Math.abs(camera.quaternion.dot(shadowRotation)) < 0.99999
+    let hz = movingCamera || stage ? 60 : 20
+    if (isMobile) hz = Math.min(hz, 30)
+    if (!flyState && (paused || preview)) hz = preview ? 10 : 5
+    if (!shadowDirty && now - lastShadow < 1000 / hz - 0.5) return
+    lastShadow = now
+    shadowEye.copy(camera.position)
+    shadowRotation.copy(camera.quaternion)
     shadowDirty = false
     // Centrada por delante de la cámara y ajustada a la rejilla de texels para que no tiemble
     const ry = camera.rotation.y
@@ -3902,17 +3931,16 @@ export async function createFactory(opts: FactoryOptions) {
   let skyClock = 0
 
   const frame = (now: number) => {
-    if (preview && reducedMotion && !flyState && !pending.size && readyEmitted && now - lastPausedRender < 500) {
-      last = now
-      return
-    }
-    if (paused && isMobile && !flyState && now - lastPausedRender < (lite ? 60 : 48)) {
-      last = now
-      return
-    }
-    if (paused || preview) lastPausedRender = now
-    renderFrame++
-    const dt = Math.min(0.05, (now - last) / 1000 || 0.016)
+    // Durante el vuelo hacia una puerta y la entrada a una fase se recupera la cadencia completa.
+    const idle = (paused || preview) && !flyState && warp <= 0 && !pending.size && readyEmitted
+    if (idle) {
+      const hz = preview ? (reducedMotion ? 2 : lite ? 15 : 30) : 15
+      const interval = 1000 / hz
+      if (now - lastPausedRender < interval - 0.5) return
+      // Conserva la fracción de fotograma en pantallas de 90/120/144 Hz.
+      lastPausedRender = Math.max(lastPausedRender + interval, now - interval / 2)
+    } else lastPausedRender = now
+    const dt = Math.min(idle ? 0.1 : 0.05, (now - last) / 1000 || 0.016)
     last = now
     time += dt
 
@@ -3941,7 +3969,7 @@ export async function createFactory(opts: FactoryOptions) {
       if (warp > 0) {
         warp -= dt
         if (warp <= 0) void enterStage(warpDay)
-      } else if (!paused) {
+      } else if (!paused && !loadingStage) {
         if (bot) {
           yaw = bot.yaw
           pitch = bot.pitch
@@ -4371,7 +4399,7 @@ export async function createFactory(opts: FactoryOptions) {
     }
 
     drawBlobs()
-    renderShadows()
+    renderShadows(now)
     renderer.render(scene, camera)
     if (!readyEmitted) {
       readyEmitted = true
@@ -4386,7 +4414,7 @@ export async function createFactory(opts: FactoryOptions) {
     const should = onScreen && !document.hidden
     if (should === running) return
     running = should
-    last = performance.now()
+    lastPausedRender = last = performance.now()
     renderer.setAnimationLoop(should ? frame : null)
   }
   const onHide = () => {
@@ -4416,19 +4444,14 @@ export async function createFactory(opts: FactoryOptions) {
   }
   sync()
 
-  setHand()
   if (preview) {
     hand.visible = false
     avatar.visible = false
+  } else {
+    setHand()
+    opts.onView?.(view)
+    emitInventory()
   }
-  if (!preview) {
-    // Precarga en segundo plano las fases y jefes tras arrancar el mundo
-    const ric = (window as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void }).requestIdleCallback
-    if (typeof ric === 'function') ric(() => { if (!disposed) void loadStageBundle() }, { timeout: 3000 })
-    else window.setTimeout(() => { if (!disposed) void loadStageBundle() }, 1500)
-  }
-  opts.onView?.(view)
-  emitInventory()
   syncFurniture()
   opts.onCoins(coinCount(), world.coins.length, false)
 
@@ -4483,8 +4506,7 @@ export async function createFactory(opts: FactoryOptions) {
         writeDoor(i)
         buildPortals()
       }
-      await enterStage(day)
-      return true
+      return enterStage(day)
     },
     flyToDoor(day: number, durationMs = 1080): Promise<void> {
       const i = byDay.get(day)
@@ -4563,7 +4585,7 @@ export async function createFactory(opts: FactoryOptions) {
       if (!byDay.has(day) || warp > 0) return
       warp = 0.5
       warpDay = day
-      void loadStageBundle()
+      stages.preload(warpDay)
       opts.onStage({ type: 'warp', day })
     },
     setPaused(value: boolean) {
@@ -4668,6 +4690,7 @@ export async function createFactory(opts: FactoryOptions) {
     },
     dispose() {
       disposed = true
+      figureAbort.abort()
       persist()
       renderer.setAnimationLoop(null)
       if (locked()) document.exitPointerLock()
@@ -4690,10 +4713,7 @@ export async function createFactory(opts: FactoryOptions) {
       for (const chunk of hubChunks) chunk?.geometry.dispose()
       for (const chunk of stageChunks) chunk?.geometry.dispose()
       liquid?.geometry.dispose()
-      if (stageBundle) {
-        stageBundle.disposeModels(stageBundle.models)
-        stageBundle.disposeShmupModels()
-      }
+      stages.dispose()
       peers.dispose()
       for (const item of disposables) item.dispose()
       doorBatch.dispose()
