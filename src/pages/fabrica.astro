@@ -4003,6 +4003,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
       $('[data-card-intro]').textContent = event.intro
       showCard(4200)
     } else if (event.type === 'hud') paintHud(event.hud)
+    else if (event.type === 'pond') audio.setTrack('boss', stageDay)
     else if (event.type === 'say') say(event.text)
     else if (event.type === 'hurt') {
       buzz(35)

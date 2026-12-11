@@ -5,6 +5,7 @@ import {
 import type { BufferGeometry, Material, Scene } from 'three'
 import { BOSSES, createBoss, type BossState, type Target } from './bosses'
 import { createBoxing } from './boxing'
+import { buildOni, createKoiTrail } from './koi'
 import { createRunner } from './runner'
 import { createShmup } from './shmup'
 import { DAMAGE } from './stats'
@@ -77,6 +78,7 @@ export interface StageCtx {
   ring: (lit: boolean) => void
   // Texto grande en el centro de la pantalla
   call: (text: string) => void
+  enterPond: (progress: NonNullable<StageDef['pond']>) => void
 }
 
 const flat = { jitter: 0 }
@@ -115,6 +117,7 @@ function pixelShadow() {
 }
 
 const MODEL_BUILDERS = {
+  oni: buildOni,
   pig: () => {
     const pig = new Voxels(31)
     const pink = 0xf2a0b5
@@ -1892,7 +1895,8 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
   }
 
   // Galletas quebradizas: tiemblan al pisarlas, caen un momento y reaparecen
-  const CRUMBLE_WARN = 0.65
+  // En el valle se puede cruzar la galleta andando y preparar el siguiente salto.
+  const CRUMBLE_WARN = def.boss === 'dragon' ? 1.35 : 0.65
   const CRUMBLE_GONE = 2.4
   const crumbles = def.crumbles.map((item) => ({
     ...item,
@@ -2091,7 +2095,7 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
   }
 
   // Chocolatinas doradas opcionales
-  const bonusLeft = def.bonus.map(() => true)
+  const bonusLeft = def.bonus.map((_, i) => !def.pond?.collected[i])
   const bonus = def.bonus.length ? add(new InstancedMesh(ctx.coinGeo, ctx.mat, def.bonus.length)) : null
   const updateBonus = () => {
     if (!bonus) return
@@ -2119,7 +2123,7 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
 
   // Regalos que suelta el avión en los combates: un corazón o unos segundos de golpes dorados
   const gift = { x: 0, y: 0, z: 0, on: false, life: 0, next: rebellion ? 8 : 14 }
-  let golden = 0
+  let golden = def.pond?.collected.every(Boolean) ? 8 : 0
   const giftMesh = (def.boss && def.boss !== 'keeper') || def.kind === 'horde' ? add(new Mesh(models.goal, ctx.mat)) : null
   if (giftMesh) giftMesh.visible = false
   const updateGift = (dt: number) => {
@@ -2423,6 +2427,10 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
   let think: ((dt: number) => void) | null = null
   // Cada jefe saluda al empezar y protesta cuando va perdiendo
   let taunts = 0
+  let trail = def.boss === 'dragon' && !def.pond
+    ? createKoiTrail({ ctx, models, add, fire, targets, switched, pop })
+    : null
+  let battleStart = 0
   if (def.boss && bossMesh) {
     // Los jefes aguantan más cada casilla, al ritmo al que sube la fuerza; uvas y goles van contados
     const { hp } = BOSSES[def.boss]
@@ -2446,13 +2454,39 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
       const mult = (boss.weak && how === 'snow' ? 2 : 1) * power
       damage(ctx.strike(mult), mult > 1)
     }
-    targets.push(bossTarget)
-    showBoss()
+    if (!trail) {
+      targets.push(bossTarget)
+      showBoss()
+    }
   }
 
   let hopY = 0
   const updateBoss = (dt: number) => {
     if (!bossMesh || !think) return
+    if (trail) {
+      // La silueta del dragón sobrevuela el valle antes de combatir.
+      const a = time * 0.53
+      bossMesh.position.set(48 + Math.sin(a) * 15, 21 + Math.sin(a * 3) * 2, 75 + Math.cos(a) * 12)
+      bossMesh.rotation.y = a + Math.PI / 2
+      bossMesh.scale.setScalar(1.6)
+      if (!trail(dt, time)) return
+      trail = null
+      battleStart = time
+      for (const b of shot) b.life = 0
+      lostEarlier = def.hearts - ctx.hearts()
+      while (ctx.heal());
+      ctx.enterPond({ collected: bonusLeft.map(left => !left), lost: lostEarlier })
+      ctx.sound('roar')
+      ctx.call('El Dragón Koi')
+      if (!bonusLeft.some(Boolean)) {
+        golden = 8
+        ctx.say('¡Tres doradas! Empiezas con 8 s de doble daño')
+      } else ctx.say('Esquiva el picado. ¡Doble daño cuando aterrice!')
+      ctx.shake(0.35)
+      shock(arena.x, arena.y + 0.05, arena.z, 13, arena.r, 0x30ffe1, true)
+      targets.push(bossTarget)
+      showBoss()
+    }
     boss.flash = Math.max(0, boss.flash - dt)
     boss.hop = Math.max(0, boss.hop - dt)
     ctx.foeFlash.value = boss.flash / FLASH
@@ -2596,7 +2630,7 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
     }
     if (ended) return
     const { lines } = BOSSES[def.boss!]
-    if ((taunts === 0 && time > 4.4) || (taunts === 1 && boss.hp < boss.max / 2)) {
+    if ((taunts === 0 && time - battleStart > 4.4) || (taunts === 1 && boss.hp < boss.max / 2)) {
       if (lines[taunts]) ctx.say(`«${lines[taunts]}»`)
       taunts++
     }
@@ -2611,12 +2645,12 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
     bossMesh.position.y += hopY
   }
 
-  ctx.hud({ coins: coins ? [0, def.coins.length] : null, time: def.time || null, bonus: bonus ? [0, def.bonus.length] : null })
+  ctx.hud({ coins: coins ? [0, def.coins.length] : null, time: def.time || null, bonus: bonus ? [bonusLeft.filter(left => !left).length, def.bonus.length] : null })
   ctx.liquid(def.rise ? level : null)
 
   // El guante tiene revancha: combate de boxeo en el estadio
   let fight: ReturnType<typeof createBoxing> | null = null
-  let lostEarlier = 0
+  let lostEarlier = def.pond?.lost ?? 0
   const startRing = (retry: boolean) => {
     fight = createBoxing({
       ctx, def, pop, finish, retry,
@@ -2681,7 +2715,7 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
       updateMarks(dt)
       updateCoins()
       updateBonus()
-      updateGift(dt)
+      if (!trail) updateGift(dt)
       special -= dt
 
       if (goal && def.goal) {
@@ -2775,7 +2809,9 @@ function createGround(ctx: StageCtx, def: StageDef, models: Models) {
     peek() {
       return {
         arena,
-        boss: def.boss ? { x: boss.x, y: boss.y, z: boss.z, weak: boss.weak, hp: boss.hp, state: boss.state, lane: boss.vz, aim: bossTarget.y } : null,
+        boss: def.boss && !trail ? { x: boss.x, y: boss.y, z: boss.z, weak: boss.weak, hp: boss.hp, state: boss.state, lane: boss.vz, aim: bossTarget.y } : null,
+        guards: trail ? targets.map(({ x, y, z }) => ({ x, y, z })) : [],
+        bridges: trail ? plats.filter(pl => pl.switchId !== undefined && switched.has(pl.switchId)).map(pl => pl.cx) : [],
         waves: wave.filter((w) => w.on).map((w) => ({ x: w.x, z: w.z, r: w.r })),
         coins: def.coins.filter((_, i) => coinLeft[i]),
         critters: critter.filter((c) => c.alive && c.wait <= 0).map((c) => ({ x: c.x, y: c.y, z: c.z, cookie: c.cookie, fuse: c.fuse, jump: c.jump })),

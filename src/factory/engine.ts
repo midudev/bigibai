@@ -130,6 +130,7 @@ export type StageEvent =
   | { type: 'special' }
   | { type: 'exit' }
   | { type: 'ring'; lit: boolean }
+  | { type: 'pond' }
   | { type: 'call'; text: string }
 
 export interface FactoryOptions {
@@ -2902,16 +2903,31 @@ export async function createFactory(opts: FactoryOptions) {
       if (!lit && stage) ringDay = stage.def.day
       opts.onStage({ type: 'ring', lit })
     },
+    enterPond: (progress) => {
+      if (!stage) return
+      stage.def.pond = progress
+      pos.set(48, 8, 59)
+      stage.check.copy(pos)
+      vel.set(0, 0, 0)
+      yaw = pitch = 0
+      stage.invuln = 1.5
+      opts.onStage({ type: 'pond' })
+    },
     call: (text) => opts.onStage({ type: 'call', text }),
   }
   let stageLoadGen = 0
-  const enterStage = async (day: number, ring = false) => {
+  const enterStage = async (day: number, ring = false, pond?: StageDef['pond']) => {
     const gen = ++stageLoadGen
     const bundle = stageBundle ?? (await loadStageBundle())
     if (disposed || gen !== stageLoadGen) return
     persist()
     stage?.run.dispose()
     const def = bundle.buildStage(day)
+    if (pond && def.boss === 'dragon') {
+      def.pond = pond
+      def.spawn = { x: 48, y: 8, z: 59, yaw: 0 }
+      def.intro = 'Salta las ondas y esquiva el picado. Cuando aterrice, tus bolas hacen el doble de daño.'
+    }
     def.hearts += stats.health
     if (!stage) {
       hubSunDir.copy(sunDir)
@@ -2943,7 +2959,7 @@ export async function createFactory(opts: FactoryOptions) {
     pos.set(def.spawn.x, def.spawn.y, def.spawn.z)
     vel.set(0, 0, 0)
     yaw = def.spawn.yaw
-    pitch = run ? -0.3 : 0
+    pitch = run ? -0.3 : def.boss === 'dragon' && !pond ? -0.19 : 0
     runLane = 1
     runTurn = 0
     runCamera(run)
@@ -2961,7 +2977,7 @@ export async function createFactory(opts: FactoryOptions) {
     stage.run = bundle.createStage(stageCtx, def, bundle.models)
     shadowDirty = true
     setHand()
-    opts.onStage({ type: 'enter', day, title: def.title, intro: def.intro, weapon: def.weapon, kind: def.kind, boss: !!def.boss || def.kind === 'horde' || def.kind === 'hunt' || def.ships === 4 })
+    opts.onStage({ type: 'enter', day, title: def.title, intro: def.intro, weapon: def.weapon, kind: def.kind, boss: (!!def.boss && (def.boss !== 'dragon' || !!pond)) || def.kind === 'horde' || def.kind === 'hunt' || def.ships === 4 })
     emitHud({})
   }
   const leaveStage = () => {
@@ -4502,7 +4518,7 @@ export async function createFactory(opts: FactoryOptions) {
       })
     },
     retryStage() {
-      if (stage) void enterStage(stage.def.day, ringDay === stage.def.day)
+      if (stage) void enterStage(stage.def.day, ringDay === stage.def.day, stage.def.pond)
     },
     // Solo para pruebas: piloto automático, velocidad del tiempo y lectura del estado
     debug: {

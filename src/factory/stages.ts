@@ -68,7 +68,7 @@ export interface StageDef {
   intro: string
   weapon: Weapon
   hearts: number
-  blocks: Uint8Array
+  blocks: Uint8Array<ArrayBuffer>
   spawn: { x: number; y: number; z: number; yaw: number }
   checkpoints: Vec3[]
   // Sitios donde se pisa, en orden, en las fases de plataformas
@@ -100,6 +100,8 @@ export interface StageDef {
   bounds: [number, number, number, number, number, number] | null
   // Reintento del guante tras llegar al combate de boxeo: empieza en el ring
   ring?: boolean
+  // Reintento desde el estanque: conserva las chocolatinas del recorrido.
+  pond?: { collected: boolean[]; lost: number }
 }
 
 interface Plan {
@@ -172,8 +174,8 @@ const PLAN: Plan[] = [
     look: [B.SNOW, B.FLOOR_B, B.STEEL],
   },
   {
-    kind: 'boss', boss: 'dragon', title: 'El Dragón Koi', weapon: 'snow', hearts: 5, hour: 23,
-    intro: 'Derríbalo a bolazos. Cúbrete tras las columnas cuando escupa fuego.',
+    kind: 'boss', boss: 'dragon', title: 'El Dragón Koi', weapon: 'snow', hearts: 5, hour: 17.8,
+    intro: 'Derriba a los guardianes a bolazos para activar los puentes. Cruza los dos portales y vence al dragón.',
     look: [B.FLOOR_A, B.PURPLE, B.STEEL],
   },
   {
@@ -690,12 +692,78 @@ export function buildStage(day: number): StageDef {
       fill(42, 12, 33, 54, 12, 34, B.STEEL_LIGHT)
       fill(43, 7, 35, 53, 7, 35, B.CREAM)
     }
-    // Columnas para cubrirse del fuego del dragón
-    if (boss === 'dragon') {
-      for (const [ox, oz] of [[-7, -7], [7, -7], [-7, 7], [7, 7]]) fill(47 + ox, 8, 47 + oz, 48 + ox, 12, 48 + oz, wall)
-    }
     def.arena = { x: 48, y: 8, z: 48, r: r - 0.5 }
     def.spawn = { x: 48, y: 8, z: 48 + r - 4, yaw: 0 }
+    if (boss === 'dragon') {
+      // Camino de los dos sellos. Los huecos se pueden saltar andando, sin esprintar.
+      def.spawn = { x: 48, y: 12, z: 122, yaw: 0 }
+      const island = (x: number, y: number, z: number, w: number, d: number) => {
+        fill(x - w, y - 2, z - d, x + w - 1, y - 2, z + d - 1, B.DARK_STONE)
+        fill(x - w, y - 1, z - d, x + w - 1, y - 1, z + d - 1, B.GOLD)
+        fill(x - w + 1, y - 1, z - d + 1, x + w - 2, y - 1, z + d - 2, B.ROOF_RED)
+        fill(x - 1, y - 1, z - d, x, y - 1, z + d - 1, B.CREAM)
+        for (const i of [x - w, x + w - 1]) {
+          set(i, y - 1, z - d, B.TEAL)
+          set(i, y - 1, z + d - 1, B.TEAL)
+        }
+      }
+      const torii = (y: number, z: number) => {
+        for (const i of [44, 51]) {
+          fill(i, y, z, i, y + 5, z, B.RED)
+          set(i, y, z, B.DARK_STONE)
+          set(i, y + 3, z + 1, B.GLOW)
+        }
+        fill(43, y + 4, z, 52, y + 4, z, B.RED)
+        fill(42, y + 6, z, 53, y + 6, z, B.GOLD)
+        fill(42, y + 7, z, 53, y + 7, z, B.DARK_STONE)
+        for (const i of [41, 54]) set(i, y + 8, z, B.DARK_STONE)
+        fill(47, y + 5, z, 48, y + 5, z, B.TEAL)
+      }
+      island(48, 12, 121, 4, 5)
+      island(46, 12, 113, 3, 2)
+      island(48, 12, 100, 5, 3)
+      torii(12, 100)
+      island(50, 11, 83, 4, 3)
+      island(48, 11, 69, 5, 3)
+      torii(11, 69)
+      for (const [switchId, x, y, z] of [[1, 47, 11, 107], [2, 49, 10, 76]]) {
+        def.platforms.push({ x, y, z, hx: 2.75, hz: 2.75, ax: 2, ay: 0, az: 0, speed: 1.2, phase: 0, switchId })
+      }
+      def.crumbles.push(
+        { x: 46, y: 11, z: 93.5, hx: 2.5, hz: 2 },
+        { x: 49, y: 10, z: 88.75, hx: 2.5, hz: 1.75 }
+      )
+      def.bonus.push([44, 13, 113], [45, 13, 93.5], [53, 12, 83])
+
+      // Pagodas escalonadas con aleros de nieve y faroles a ambos lados del valle.
+      for (const [x, z, floors] of [[29, 98, 3], [65, 110, 2], [68, 78, 4], [32, 66, 2], [26, 33, 4], [70, 32, 3]]) {
+        fill(x - 3, 0, z - 3, x + 3, 6, z + 3, B.DARK_STONE)
+        for (let i = 0; i < floors; i++) {
+          const y = 7 + i * 6
+          const r = 5 - i
+          fill(x - r + 1, y, z - r + 1, x + r - 1, y + 3, z + r - 1, B.RED)
+          for (const side of [-1, 1]) {
+            fill(x - 1, y + 1, z + side * (r - 1), x + 1, y + 2, z + side * (r - 1), B.GLOW)
+            fill(x + side * (r - 1), y + 1, z - 1, x + side * (r - 1), y + 2, z + 1, B.GLOW)
+            for (const end of [-1, 1]) {
+              set(x + side * r, y + 3, z + end * r, B.GLOW)
+              set(x + side * (r + 1), y + 5, z + end * (r + 1), B.SNOW)
+            }
+          }
+          fill(x - r - 1, y + 4, z - r - 1, x + r + 1, y + 4, z + r + 1, B.ROOF_BLUE)
+          fill(x - r, y + 5, z - r, x + r, y + 5, z + r, B.SNOW)
+        }
+        fill(x, 7 + floors * 6, z, x, 9 + floors * 6, z, B.GOLD)
+        set(x, 10 + floors * 6, z, B.TEAL)
+      }
+      torii(8, 35)
+      for (const x of [40, 54]) for (const z of [40, 54]) {
+        fill(x, 8, z, x + 1, 12, z + 1, B.RED)
+        fill(x, 11, z, x + 1, 11, z + 1, B.GLOW)
+        fill(x - 1, 13, z - 1, x + 2, 13, z + 2, B.ROOF_BLUE)
+        fill(x, 14, z, x + 1, 14, z + 1, B.SNOW)
+      }
+    }
     const spot = (min: number, max: number): [number, number] => {
       const a = rand() * Math.PI * 2
       const d = min + rand() * (max - min)

@@ -65,7 +65,7 @@ export const BOSSES: Record<BossId, { hp: number; hex: number; lines: [string, s
   glove: { hp: 14, hex: 0xc8323c, lines: ['¡Tres asaltos y a dormir!', '¡Esto no estaba en el contrato!', 'K. O. técnico en la Velada'] },
   tree: { hp: 100, hex: 0x239150, lines: ['¿Quién me ha colgado estas bolas?', '¡Se me caen las agujas!', 'Abeto talado'] },
   top: { hp: 15, hex: 0x21c7b0, lines: ['¡A que no me pillas!', '¡Uy, que me mareo!', 'La peonza ya no baila'] },
-  dragon: { hp: 80, hex: 0x8a55e0, lines: ['Nadie toca el estanque del KOI', '¡Ahora sí que te vas a enterar!', 'El dragón vuelve al estanque'] },
+  dragon: { hp: 52, hex: 0x8a55e0, lines: ['Nadie toca el estanque del KOI', '¡Arderá todo el estanque!', 'El dragón vuelve al estanque'] },
   snowman: { hp: 16, hex: 0xffffff, lines: ['¿Tienes frío? Yo no', '¡Que me deshago!', 'Solo queda un charco'] },
   train: { hp: 115, hex: 0xc8323c, lines: ['¡Chu, chu! Que sube el hype', '¡Más carbón a la caldera!', 'Fin de trayecto'] },
   ghost: { hp: 16, hex: 0xf2f6ff, lines: ['Buuu… F en el chat', '¡Baneadme si podéis!', 'Fantasma baneado del chat'] },
@@ -428,31 +428,46 @@ export function createBoss(kit: BossKit): (dt: number) => void {
       boss.y += (arena.y + 8.5 + Math.sin(now() * 1.3) - boss.y) * k
       boss.vx -= dt
       if (boss.vx <= 0) {
-        boss.vx = 2.35 / rage()
+        boss.vx = 2.7 / rage()
         p.set(pos.x - boss.x, pos.y + 0.6 - boss.y, pos.z - boss.z).normalize()
         fire(boss.x, boss.y + 0.5, boss.z, p.x * 14, p.y * 14, p.z * 14, true, 0, 0xff8a2a, 1.6, 1.7)
+        if (angry()) {
+          // Abanico de fuego: a corta distancia conviene buscar cobertura.
+          for (const side of [-1, 1]) {
+            fire(boss.x, boss.y + 0.5, boss.z, p.x * 14 + p.z * side * 4, p.y * 14, p.z * 14 - p.x * side * 4, true, 0, 0xff4422, 1.3, 1.2)
+          }
+        }
         ctx.sound('shoot')
       }
       if (boss.t <= 0) {
-        ctx.say('¡Que viene en picado!')
+        // Fija el rumbo al avisar para que el jugador pueda salirse de la trayectoria.
+        boss.a = toPlayer()
+        boss.vx = Math.sin(boss.a)
+        boss.vz = Math.cos(boss.a)
+        for (let d = 2; d < 32; d += 2) {
+          const x = boss.x + boss.vx * d
+          const z = boss.z + boss.vz * d
+          if (Math.hypot(x - arena.x, z - arena.z) > arena.r) break
+          warn(x, z, 1.25, 1.45)
+        }
+        ctx.say('¡En picado! Sal de la línea roja')
         ctx.sound('roar')
-        enter('roar', 0.8)
+        enter('roar', 1.25)
       }
     } else if (boss.state === 'roar') {
-      boss.a = toPlayer()
-      if (boss.t <= 0) {
-        const d = reach() || 1
-        boss.vx = (pos.x - boss.x) / d
-        boss.vz = (pos.z - boss.z) / d
-        enter('swoop', 1.9)
-      }
+      if (boss.t <= 0) enter('swoop', 1.9)
     } else if (boss.state === 'swoop') {
       boss.x += boss.vx * 17 * dt
       boss.z += boss.vz * 17 * dt
       boss.y += (arena.y + 1.2 - boss.y) * Math.min(1, dt * 5)
       pitch = 0.25
-      touch(2.6, 2.4)
-      if (boss.t <= 0 || Math.hypot(boss.x - arena.x, boss.z - arena.z) > arena.r + 6) enter('land', 1.2)
+      // El dragón atraviesa la arena en vuelo. El retroceso físico respeta las paredes.
+      if (reach() < 2.6 && pos.y < boss.y + 2.4 && pos.y + 1.8 > boss.y) ctx.hurt(boss.vx, boss.vz)
+      if (boss.t <= 0 || Math.hypot(boss.x - arena.x, boss.z - arena.z) > arena.r + 6) {
+        ctx.say('¡Salta la onda al aterrizar!')
+        warn(arena.x, arena.z, 1.25, 2.6)
+        enter('land', 1.25)
+      }
     } else if (boss.state === 'land') {
       const k = Math.min(1, dt * 3.5)
       boss.x += (arena.x - boss.x) * k
@@ -460,10 +475,16 @@ export function createBoss(kit: BossKit): (dt: number) => void {
       boss.y += (arena.y - boss.y) * k
       boss.a = toPlayer()
       if (boss.t <= 0) {
-        ctx.say('¡Ha aterrizado! Dale ahora')
+        ctx.shake(0.35)
+        ctx.sound('slam')
+        shock(arena.x, arena.y + 0.05, arena.z, 8, arena.r + 1, 0xff6929)
+        ctx.say('¡Ahora! Doble daño')
         enter('tired', 3.1)
       }
-    } else if (boss.t <= 0) enter('circle', 8)
+    } else if (boss.t <= 0) {
+      boss.vx = 1.6
+      enter('circle', angry() ? 5 : 6.5)
+    }
     if (boss.weak) touch(2.4, 2.4)
     mesh.rotation.set(pitch + (boss.weak ? 0 : Math.sin(now() * 3) * 0.08), boss.a, boss.weak ? 0 : Math.sin(now() * 2) * 0.15, 'YXZ')
     mesh.scale.setScalar(1.25)
@@ -1044,8 +1065,11 @@ export function createBoss(kit: BossKit): (dt: number) => void {
   if (id === 'glove') {
     boss.y = arena.y + 7
     enter('track', 2.2)
-  } else if (id === 'dragon') enter('circle', 9)
-  else if (id === 'tree') {
+  } else if (id === 'dragon') {
+    boss.vx = 2.4
+    boss.cycle = -Math.PI / 2
+    enter('circle', 6.5)
+  } else if (id === 'tree') {
     boss.z = arena.z
     enter('spiral', 5)
   } else if (id === 'top') enter('rev', 2.2)
