@@ -1,6 +1,7 @@
 import { AdditiveBlending, BufferAttribute, BufferGeometry, CanvasTexture, Color, InstancedMesh, Matrix4, Mesh, Points, Quaternion, ShaderMaterial, Sprite, SpriteMaterial, Vector3 } from 'three'
 import type { StageCtx } from './actors'
 import { FIELD, type StageDef } from './stages'
+import { createBroadcast } from './microphone'
 import { DAMAGE } from './stats'
 import { Voxels, mulberry32 } from './voxels'
 
@@ -58,6 +59,8 @@ type Step =
   | { wait: number }
   | { clear: number }
   | { boss: true }
+  | { wave: number }
+  | { broadcast: true }
   | { kind: ShipId; n: number; x: number; spread: number; gap: number }
 const w = (wait: number): Step => ({ wait })
 const c = (clear = 8): Step => ({ clear })
@@ -76,15 +79,17 @@ const LEVELS: Step[][] = [
     s('gift', 1, 4), s('gunner', 4, 0, 4.5), s('kamikaze', 6, 0, 3, 0.4), s('swarm', 10, -1, 0, 0.28), c(15),
   ],
   [
-    w(1.5), s('coal', 4, 0, 4.5, 0.5), w(3), s('coal', 5, 0, 3.5, 0.6), s('drone', 4, 0, 4), c(9),
-    s('gift'), s('mine', 5, 0, 3.5, 0.3), s('zigzag', 4, 0, 0, 0.5), c(9),
-    s('bomber', 1, -1), s('coal', 4, 0, 4, 0.8), c(10),
-    s('spinner', 2, 0, 8), s('swarm', 8, 1, 0, 0.3), c(10),
-    s('splitter', 3, 0, 5, 0.5), s('mine', 4, 0, 4, 0.4), c(10),
-    s('gift', 1, -3), s('bomber', 1, 1), s('bomber', 1, -1), s('kamikaze', 4, 0, 4, 0.5), c(10),
-    s('tank', 2, 0, 9), s('coal', 6, 0, 3, 0.5), c(11),
-    s('spinner', 3, 0, 6), s('splitter', 3, 0, 5, 0.4), s('drone', 8, 0, 2.2, 0.2), c(12),
-    s('gift', 1, 3), s('tank'), s('bomber', 1, 1), s('coal', 8, 0, 2.3, 0.4), s('mine', 6, 0, 3, 0.5), c(16),
+    // Carbón en los flancos y un regalo por el centro.
+    w(1), s('gift'), s('coal', 2, 0, 11), w(2.5), s('drone', 5, 0, 3.4, 0.22), c(5.5),
+    s('mine', 4, 0, 4), s('zigzag', 3, 0, 0, 0.55), c(8),
+    // Prueba de sonido sin escolta. El regalo está a la salida del segundo hueco.
+    { wave: -3 }, w(1.7), { wave: 3 }, w(1.5), s('gift', 1, 3), w(2.5),
+    s('bomber', 1, -1), s('coal', 4, 0, 4, 0.55), c(8),
+    s('spinner', 2, 0, 9), s('swarm', 7, 1, 0, 0.32), c(7),
+    s('gift', 1, -3), s('kamikaze', 3, 0, 6, 0.85), c(5),
+    { wave: 4 }, w(1.4), { wave: 0 }, w(1.4), { wave: -4 }, w(3.8),
+    s('tank'), s('coal', 2, 0, 12), w(2.2), s('drone', 5, 0, 3.5, 0.18), c(9),
+    { broadcast: true },
   ],
   [
     w(1.5), s('ghost', 3, 0, 5), w(3), s('ghost', 4, 0, 4, 0.4), s('drone', 5, 0, 3.2), c(9),
@@ -361,6 +366,7 @@ export function createShmup(ctx: StageCtx, def: StageDef) {
   const { hx: HX, hz: HZ } = FIELD
   const lvl = def.ships
   const steps = LEVELS[lvl - 1] ?? LEVELS[0]
+  const checkpoint = def.mic
   const sp = 1 + def.level * 0.3
   const bs = 0.85 + def.level * 0.35
   const tough = 1 + (def.day - 1) * 0.03
@@ -619,10 +625,10 @@ export function createShmup(ctx: StageCtx, def: StageDef) {
   const wingMesh = instanced(models.wing, 2)
   const bubbleMesh = add(new Mesh(models.bubble, ctx.mat))
   const wing = [-1, 1].map((side) => ({ side, x: 0, z: 0 }))
-  let power = 1
-  let wings = 0
+  let power = checkpoint?.power ?? 1
+  let wings = checkpoint?.wings ?? 0
   let bubble = false
-  let bombs = 2
+  let bombs = checkpoint?.bombs ?? 2
   let rapid = 0
   let missiles = 0
   let safe = 0
@@ -632,9 +638,13 @@ export function createShmup(ctx: StageCtx, def: StageDef) {
   let volley = 0
   let bank = 0
   let lastX = pos.x
-  let kills = 0
+  let kills = checkpoint?.kills ?? 0
   let sinceDrop = 0
-  const total = steps.reduce((sum, step) => sum + ('kind' in step ? step.n * (PIECES[step.kind] ?? 1) : 'boss' in step ? 3 : 0), 0)
+  const total = steps.reduce((sum, step) => {
+    if ('kind' in step) return sum + step.n * (PIECES[step.kind] ?? 1)
+    if ('boss' in step) return sum + 3 // La Nodriza y sus dos cañones
+    return 'broadcast' in step ? sum + 1 : sum
+  }, 0)
   const showScore = () => ctx.hud({ kills: [kills, total], bombs })
   const hitPlayer = () => {
     if (safe > 0 || ended) return
@@ -649,7 +659,7 @@ export function createShmup(ctx: StageCtx, def: StageDef) {
     ctx.hurt(0, 0)
     if (ctx.hearts() >= before) return
     boom(px, pz, 2, 0xffffff)
-    if (power > 1) power--
+    if (power > (def.mic ? 3 : 1)) power--
   }
 
   // Disparos del jugador: 0 cañón, 1 escolta, 2 misil que persigue
@@ -782,16 +792,18 @@ export function createShmup(ctx: StageCtx, def: StageDef) {
       if (!item.mesh.visible) continue
       item.t += dt
       const far = Math.hypot(px - item.x, pz - item.z)
-      if (far < 4.5) {
-        // De cerca se van solas hacia la nave
-        item.x += ((px - item.x) / far) * 13 * dt
-        item.z += ((pz - item.z) / far) * 13 * dt
-      } else item.z += 2.6 * dt
       if (far < 1.2) {
         item.mesh.visible = false
         boom(item.x, item.z, 1.2, PICKUP_HEX[item.id])
         take(item.id)
-      } else if (item.z > HZ + 2) item.mesh.visible = false
+        continue
+      }
+      if (far < 4.5) {
+        // De cerca se van solas hacia la nave
+        item.x += ((px - item.x) / far) * 13 * dt
+        item.z += ((pz - item.z) / far) * 13 * dt
+      } else item.z += (lvl === 2 ? 3.8 : 2.6) * dt
+      if (item.z > HZ + 2) item.mesh.visible = false
       item.mesh.position.set(wx(item.x), Y + 0.4, wz(item.z))
       item.mesh.scale.setScalar(1 + Math.sin(item.t * 8) * 0.12)
     }
@@ -1281,6 +1293,38 @@ export function createShmup(ctx: StageCtx, def: StageDef) {
     }
   }
 
+  const broadcast = lvl === 2 ? createBroadcast(ctx, models.bit, {
+    boom, fan, hitPlayer, clearBullets,
+    beam: (x, z, w, live) => beams.push({ x, z, w, live }),
+    finish() {
+      kills++
+      showScore()
+      finish()
+    },
+  }) : null
+  const mic = broadcast?.mic
+  // Ni minas ni proyectiles rezagados deben bloquear el paso marcado en verde.
+  const clearField = () => {
+    clearBullets()
+    for (const e of foes) kill(e, false)
+    foes.length = 0
+  }
+  const startBroadcast = () => {
+    if (!broadcast) return
+    clearField()
+    broadcast.clearWaves()
+    for (const item of pickup) item.mesh.visible = false
+    if (!checkpoint) {
+      // El punto de control garantiza al menos nivel 3 y una bomba para cortar el grito.
+      power = Math.max(power, 3)
+      bombs = Math.max(bombs, 1)
+      ctx.heal()
+      def.mic = { kills, power, wings, bombs, lost: def.hearts - ctx.hearts(), elapsed: time }
+    }
+    showScore()
+    broadcast.start()
+  }
+
   const updateShots = (dt: number) => {
     const fighting = boss.on && boss.phase > 0 && boss.dying <= 0
     let n = 0
@@ -1301,6 +1345,7 @@ export function createShmup(ctx: StageCtx, def: StageDef) {
           }
         }
         for (const e of foes) if (!e.hidden && e.z > -HZ) seek(e.x, e.z)
+        if (mic?.active) seek(mic.x, mic.z)
         if (fighting) {
           for (const pod of pods) if (pod.alive) seek(podX(pod.side), boss.z + 0.6)
           if (boss.phase > 1) seek(boss.x, boss.z)
@@ -1319,6 +1364,10 @@ export function createShmup(ctx: StageCtx, def: StageDef) {
         if (e.gone || e.hidden || e.z < -HZ - 1 || Math.abs(e.x - b.x) > r + 0.25 || Math.abs(e.z - b.z) > r + 0.5) continue
         b.on = false
         harm(e, ctx.strike(b.power))
+      }
+      if (b.on && mic?.active && Math.abs(mic.x - b.x) < 2.6 && Math.abs(mic.z - b.z) < 2.4) {
+        b.on = false
+        broadcast?.hit(ctx.strike(b.power))
       }
       if (b.on && fighting) {
         for (const pod of pods) {
@@ -1349,7 +1398,7 @@ export function createShmup(ctx: StageCtx, def: StageDef) {
   }
 
   // Guion de oleadas
-  let stepAt = 0
+  let stepAt = checkpoint ? steps.findIndex(step => 'broadcast' in step) : 0
   let stepT = 0
   let endT = 0
   const queue: { t: number; kind: ShipId; x: number; i: number }[] = []
@@ -1373,10 +1422,15 @@ export function createShmup(ctx: StageCtx, def: StageDef) {
       } else {
         stepT = 0
         if ('boss' in step) startBoss()
+        if ('wave' in step && broadcast) {
+          if (!broadcast.waves.length) clearField()
+          broadcast.wave(step.wave)
+        }
+        if ('broadcast' in step) startBroadcast()
       }
       stepAt++
     }
-    if (hasBoss || stepAt < steps.length || busy()) return
+    if (hasBoss || broadcast || stepAt < steps.length || busy()) return
     if ((endT += dt) > 1.2) finish()
   }
 
@@ -1384,7 +1438,7 @@ export function createShmup(ctx: StageCtx, def: StageDef) {
   const finish = () => {
     if (ended) return
     ended = true
-    const lost = def.hearts - ctx.hearts()
+    const lost = (checkpoint?.lost ?? 0) + def.hearts - ctx.hearts()
     ctx.win(1 + (lost <= def.bite ? 1 : 0) + (kills >= total * 0.85 ? 1 : 0))
   }
 
@@ -1410,8 +1464,10 @@ export function createShmup(ctx: StageCtx, def: StageDef) {
       updatePlayer(dt)
       updateFoes(dt)
       updateBoss(dt)
+      broadcast?.update(dt, px, pz)
       updateShots(dt)
       updateBullets(dt)
+      if (mic?.hp === 0) beams.length = 0
       updateBeams()
       updatePickups(dt)
       updateBlasts(dt)
@@ -1429,6 +1485,8 @@ export function createShmup(ctx: StageCtx, def: StageDef) {
         power,
         wings,
         bombs,
+        mic: def.mic ? { ...mic } : null,
+        waves: broadcast?.waves.map(row => ({ ...row })),
         nodriza: boss.on ? { x: boss.x, hp: boss.hp, phase: boss.phase, pat: boss.pat, pods: pods.filter((pod) => pod.alive).length } : null,
       }
     },
@@ -1438,13 +1496,14 @@ export function createShmup(ctx: StageCtx, def: StageDef) {
     },
     // Bomba: limpia las balas de la pantalla y daña a todo lo que haya
     special() {
-      if (ended || bombs <= 0 || bombCool > 0) return false
+      if (ended || (def.mic && !mic?.active) || bombs <= 0 || bombCool > 0) return false
       bombs--
       bombCool = 1
       safe = Math.max(safe, 1.2)
       ringR = 0.5
       clearBullets()
       const amount = ctx.strike(14)
+      broadcast?.bomb(amount * 2)
       for (const e of foes.slice()) if (e.z > -HZ - 1) harm(e, amount)
       if (boss.on && boss.phase > 0 && boss.dying <= 0) {
         for (const pod of pods) if (pod.alive) hitPod(pod, amount * 2)
@@ -1457,6 +1516,7 @@ export function createShmup(ctx: StageCtx, def: StageDef) {
       return true
     },
     dispose() {
+      broadcast?.dispose()
       for (const mesh of meshes) {
         ctx.scene.remove(mesh)
         if (mesh instanceof InstancedMesh) mesh.dispose()

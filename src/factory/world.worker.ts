@@ -1,6 +1,5 @@
 import { buildFigures } from './figures'
-import { buildDecor } from './decor'
-import { buildPorches } from './doors'
+import { buildScenery } from './decor'
 import { CELLS, CHUNKS_COUNT, aimSunRays, createLighting, createMesher, createSunRays, scanRoof } from './terrain'
 import { packGeometry } from './voxels'
 import { D, W, generate } from './world'
@@ -19,19 +18,9 @@ self.onmessage = ({ data }: MessageEvent<WorldRequest>) => {
   }
   if (data.type === 'world') {
     const world = generate()
-    const porches = buildPorches(world.doors)
-    const decor = buildDecor(world.blocks, world.lights, world.wheels, data.lowEnd)
+    const scenery = buildScenery(world, data.lowEnd, transfer)
     transfer.push(world.blocks.buffer)
-    postMessage(
-      {
-        world,
-        porches: packGeometry(porches.porches, transfer),
-        porchBulbs: packGeometry(porches.bulbs, transfer),
-        decor: packGeometry(decor.decor, transfer),
-        decorBulbs: packGeometry(decor.bulbs, transfer),
-      },
-      { transfer }
-    )
+    postMessage({ world, scenery }, { transfer })
     return
   }
   const { blocks, sun } = data

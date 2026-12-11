@@ -17,7 +17,7 @@ const full = new Intl.NumberFormat('es-ES')
   {interactive ? (
     <video
       src={reel.video}
-      poster={reel.poster}
+      data-poster={reel.poster}
       preload="none"
       loop
       playsinline
@@ -25,7 +25,7 @@ const full = new Intl.NumberFormat('es-ES')
       aria-label={`Reel de Ibai: ${reel.caption}`}
     />
   ) : (
-    <img src={reel.poster} width="720" height="1280" alt="" decoding="async" />
+    <img src={reel.thumbnail} srcset={reel.thumbnailSrcset} width="160" height="284" alt="" loading="lazy" decoding="async" />
   )}
   <span class="reel-shade"></span>
 

@@ -8,5 +8,7 @@ export const reel = {
   comments: 271,
   video: '/video/reel-ibai.mp4',
   poster: '/2026/reel-ibai-poster.webp',
+  thumbnail: '/2026/reel-ibai-160.webp',
+  thumbnailSrcset: '/2026/reel-ibai-320.webp 2x, /2026/reel-ibai-480.webp 3x',
   avatar: '/2026/ibai-instagram.webp',
 }

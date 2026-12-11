@@ -1,4 +1,6 @@
-import { Voxels } from './voxels'
+import { Voxels, packGeometry } from './voxels'
+import { buildPorches } from './doors'
+import type { generate } from './world'
 import { B, D, G, H, W, at, type Strand } from './world'
 
 const BULBS = [0xffd24a, 0xff4a5e, 0x4fe3d0, 0xfff4e0, 0xff8ad0, 0x7fb4ff]
@@ -19,7 +21,7 @@ const hash = (x: number, y: number, z: number, k = 0) => {
 }
 
 // Carámbanos bajo los aleros nevados y guirnaldas de bombillas entre aleros y farolas
-export function buildDecor(blocks: Uint8Array, strands: Strand[], wheels: [number, number, number][], lowEnd: boolean) {
+function buildDecor(blocks: Uint8Array, strands: Strand[], wheels: [number, number, number][], lowEnd: boolean) {
   const decor = new Voxels(301)
   const bulbs = new Voxels(302)
   const air = (x: number, y: number, z: number) =>
@@ -110,5 +112,20 @@ export function buildDecor(blocks: Uint8Array, strands: Strand[], wheels: [numbe
       decor.box(x - 0.09, y - 0.09, dir < 0 ? z0 - 0.08 : z0 + 0.08, 0.18, 0.18, 0.1, 0xffe08a, flat)
     }
   }
-  return { decor: decor.build(), bulbs: bulbs.build() }
+  return { decor, bulbs: bulbs.build() }
+}
+
+// La misma distribución sirve para el worker y para navegadores sin workers.
+export function buildScenery(world: ReturnType<typeof generate>, lowEnd: boolean, transfer: Transferable[] = []) {
+  const porches = buildPorches(world.doors)
+  const decor = buildDecor(world.blocks, world.lights, world.wheels, lowEnd)
+  const sectors = Voxels.sectors([porches.porches, decor.decor], 16)
+  for (const sector of sectors) {
+    for (const array of Object.values(sector)) transfer.push(array.buffer)
+  }
+  return {
+    sectors,
+    porchBulbs: packGeometry(porches.bulbs, transfer),
+    decorBulbs: packGeometry(decor.bulbs, transfer),
+  }
 }

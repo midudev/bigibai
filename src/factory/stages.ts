@@ -102,6 +102,8 @@ export interface StageDef {
   ring?: boolean
   // Reintento desde el estanque: conserva las chocolatinas del recorrido.
   pond?: { collected: boolean[]; lost: number }
+  // Al reintentar el directo se conserva lo conseguido durante las oleadas.
+  mic?: { kills: number; power: number; wings: number; bombs: number; lost: number; elapsed: number }
 }
 
 interface Plan {
@@ -180,11 +182,11 @@ const PLAN: Plan[] = [
   },
   {
     kind: 'ramp', title: 'La carrera de canicas', weapon: 'sword', hearts: 4, hour: 8,
-    intro: 'Sube la rampa a contracorriente. Las canicas no frenan: apártate de su carril.',
+    intro: 'Sube por el carril libre. Las moradas rebotan en los bordes. ¡Rompe las canicas con el giro especial!',
   },
   {
     kind: 'ships', ships: 2, title: 'Lluvia de carbón', weapon: 'ship', hearts: 5, hour: 12,
-    intro: 'Rompe los pedruscos de carbón, no te arrimes a las minas y derriba a los bombarderos antes de que crucen.',
+    intro: 'Rompe el carbón y cruza las ondas por el hueco verde. Corta el grito del micro de Ibai con una bomba (Espacio o botón Bomba).',
   },
   {
     kind: 'freeze', title: '¡Estamos en directo!', weapon: 'sword', hearts: 4, hour: 17,
@@ -256,6 +258,13 @@ export const heldModels = {
     blaster.box(-0.06, 0.07, -0.3, 0.12, 0.08, 0.16, 0x21c7b0, glow)
     return blaster.build()
   },
+}
+
+// Bloque superior de cada peldaño, compartido por la pista y las canicas.
+export function laneTop(lane: NonNullable<StageDef['lane']>, z: number) {
+  if (!lane.step) return lane.y
+  const distance = lane.z0 - 2 - Math.max(lane.z1, Math.floor(z))
+  return lane.y + Math.max(0, Math.floor(distance / lane.step))
 }
 
 export function buildStage(day: number): StageDef {
@@ -597,9 +606,9 @@ export function buildStage(day: number): StageDef {
     // Un pasillo largo: se empieza en z alto y la meta está al fondo
     const stairs = kind === 'ramp'
     const lane = { x0: stairs ? 44 : 43, x1: stairs ? 52 : 53, z0: 82, z1: 16, y: 7, step: stairs ? 3 : 0 }
-    const top = (z: number) => lane.y + (stairs ? Math.max(0, Math.floor((80 - z) / 3)) : 0)
+    const top = (z: number) => laneTop(lane, z)
     for (let z = lane.z1 - 6; z <= lane.z0 + 2; z++) {
-      const y = top(Math.max(z, lane.z1))
+      const y = top(z)
       const band = stairs ? Math.floor((80 - z) / 3) % 2 : (z >> 2) % 2
       fill(lane.x0, y - 1, z, lane.x1, y, z, stairs ? (band ? B.WOOD : B.CREAM) : band ? B.FLOOR_A : B.FLOOR_B)
       for (const x of [lane.x0 - 1, lane.x1 + 1]) fill(x, y - 1, z, x, y + 1, z, stairs ? B.RED : B.STEEL_DARK)
@@ -616,7 +625,10 @@ export function buildStage(day: number): StageDef {
     def.goal = [48.5, end + 2.2, lane.z1 - 3.5]
     for (const part of [0.25, 0.5, 0.75]) {
       const z = Math.round(80 - (80 - lane.z1) * part)
-      const x = lane.x0 + 1 + Math.floor(rand() * (lane.x1 - lane.x0 - 1))
+      // Las doradas de la escalera invitan a cruzar de un lado al otro.
+      const x = stairs
+        ? (part === 0.5 ? lane.x1 - 1 : lane.x0 + 1)
+        : lane.x0 + 1 + Math.floor(rand() * (lane.x1 - lane.x0 - 1))
       def.bonus.push([x + 0.5, top(z) + 2.6, z + 0.5])
       if (stairs) {
         fill(lane.x0, top(z), z, lane.x1, top(z), z, B.GOLD)

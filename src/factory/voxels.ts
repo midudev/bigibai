@@ -1,4 +1,4 @@
-import { BufferAttribute, BufferGeometry, Color, Matrix4, Vector3 } from 'three'
+import { BufferAttribute, BufferGeometry, Color, DataUtils, Matrix4, Vector3 } from 'three'
 
 type Vec3 = [number, number, number]
 
@@ -16,7 +16,6 @@ export class Voxels {
   private nrm: number[] = []
   private col: number[] = []
   private uv: number[] = []
-  private idx: number[] = []
   private color = new Color()
   private v = new Vector3()
   private n = new Vector3()
@@ -35,7 +34,6 @@ export class Voxels {
     nx: number, ny: number, nz: number,
     r: number, g: number, b: number, emissive: number
   ) {
-    const base = this.pos.length / 3
     if (this.xf) {
       const m = this.xf
       this.n.set(nx, ny, nz).transformDirection(m)
@@ -56,7 +54,6 @@ export class Voxels {
     this.nrm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz)
     this.col.push(r, g, b, emissive, r, g, b, emissive, r, g, b, emissive, r, g, b, emissive)
     this.uv.push(u0, v0, u1, v1, u2, v2, u3, v3)
-    this.idx.push(base, base + 1, base + 2, base, base + 2, base + 3)
   }
 
   // Cara alineada con los ejes sin asignar arrays temporales ni calcular producto vectorial
@@ -156,16 +153,76 @@ export class Voxels {
     this.box(cx - w / 2, y, cz - d / 2, w, h, d, hex, opts)
   }
 
+  // Solo para decorados estáticos de caras axiales. Agrupar antes de crear las
+  // geometrías evita construir y transferir dos mallas completas en Float32.
+  static sectors(sources: Voxels[], size: number) {
+    const groups = new Map<number, number[]>()
+    let base = 0
+    for (const source of sources) {
+      for (let i = 0; i < source.pos.length; i += 12) {
+        const x = Math.floor(source.pos[i] / size)
+        const z = Math.floor(source.pos[i + 2] / size)
+        const id = (x << 16) | (z & 0xffff)
+        let faces = groups.get(id)
+        if (!faces) groups.set(id, faces = [])
+        faces.push(base + i / 3)
+      }
+      base += source.pos.length / 3
+    }
+    return Array.from(groups.values(), faces => {
+      const count = faces.length * 4
+      const position = new Float32Array(count * 3)
+      const normal = new Int8Array(count * 3)
+      const color = new Uint16Array(count * 4)
+      const uv = new Uint16Array(count * 2)
+      let start = 0, group = 0, src = sources[0], out = 0
+      for (const face of faces) {
+        while (face >= start + src.pos.length / 3) {
+          start += src.pos.length / 3
+          src = sources[++group]
+        }
+        const first = face - start
+        // La textura se repite. Restar el mismo periodo a toda la cara mantiene
+        // precisión subtexel incluso lejos del origen con coordenadas de 16 bits.
+        const u = Math.floor(src.uv[first * 2])
+        const v = Math.floor(src.uv[first * 2 + 1])
+        for (let i = first; i < first + 4; i++, out++) {
+          for (let k = 0; k < 3; k++) {
+            position[out * 3 + k] = src.pos[i * 3 + k]
+            normal[out * 3 + k] = Math.round(src.nrm[i * 3 + k])
+          }
+          for (let k = 0; k < 4; k++) color[out * 4 + k] = DataUtils.toHalfFloat(src.col[i * 4 + k])
+          uv[out * 2] = DataUtils.toHalfFloat(src.uv[i * 2] - u)
+          uv[out * 2 + 1] = DataUtils.toHalfFloat(src.uv[i * 2 + 1] - v)
+        }
+      }
+      return { position, normal, color, uv }
+    })
+  }
+
+  // Todas las caras tienen el mismo patrón. Generarlo directamente en el tipo final
+  // evita acumular índices temporales y permite compartirlos entre sectores.
+  static quadIndices(vertices: number) {
+    const Index = vertices > 65535 ? Uint32Array : Uint16Array
+    const indices = new Index(vertices * 1.5)
+    for (let v = 0, i = 0; v < vertices; v += 4) {
+      indices[i++] = v
+      indices[i++] = v + 1
+      indices[i++] = v + 2
+      indices[i++] = v
+      indices[i++] = v + 2
+      indices[i++] = v + 3
+    }
+    return indices
+  }
+
   build() {
     const geo = new BufferGeometry()
     geo.setAttribute('position', new BufferAttribute(new Float32Array(this.pos), 3))
     geo.setAttribute('normal', new BufferAttribute(new Float32Array(this.nrm), 3))
     geo.setAttribute('color', new BufferAttribute(new Float32Array(this.col), 4))
     geo.setAttribute('uv', new BufferAttribute(new Float32Array(this.uv), 2))
-    const count = this.pos.length / 3
-    geo.setIndex(
-      new BufferAttribute(count > 65535 ? new Uint32Array(this.idx) : new Uint16Array(this.idx), 1)
-    )
+    geo.setIndex(new BufferAttribute(Voxels.quadIndices(this.pos.length / 3), 1))
     geo.computeBoundingSphere()
     return geo
   }

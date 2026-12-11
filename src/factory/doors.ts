@@ -237,7 +237,7 @@ const THEMES: Record<number, Theme> = {
 // Centro del medallón con el número, en coordenadas de la fachada
 export const badgeCenter = (slot: DoorSlot) => slot.h + 0.2 + slot.badge
 
-// Pórticos de todas las puertas en una sola malla: pilastras, dintel nevado, guirnalda, farolillos y felpudo.
+// Pórticos de todas las puertas: pilastras, dintel nevado, guirnalda, farolillos y felpudo.
 // Las bombillas van aparte para que titilen
 export function buildPorches(slots: DoorSlot[]) {
   const vox = new Voxels(97)
@@ -256,7 +256,7 @@ export function buildPorches(slots: DoorSlot[]) {
     bulbs.xf = m
     porch(vox, bulbs, slot)
   }
-  return { porches: vox.build(), bulbs: bulbs.build() }
+  return { porches: vox, bulbs: bulbs.build() }
 }
 
 function porch(vox: Voxels, bulbs: Voxels, slot: DoorSlot) {
@@ -445,14 +445,13 @@ const noise = (x: number, y: number, s: number) => {
 const badgeMask = new Uint8Array(BADGE * BADGE)
 const WREATH_GREENS = [0x0f4a2c, 0x1d6b3e, 0x2a8a4c, 0x3aa65a]
 
-function paintBadge(img: ImageData, ox: number, oy: number, day: number, state: BadgeState) {
+export function paintBadge(data: Uint8Array, day: number, state: BadgeState) {
   const S = BADGE
-  const W = img.width
-  const data = img.data
-  const look = LOOKS[state]
+  data.fill(0)
+  const look = LOOKS[state] ?? LOOKS.locked
   const putHex = (x: number, y: number, hex: number, a = 255) => {
     if (x < 0 || y < 0 || x >= S || y >= S) return
-    const i = ((oy + y) * W + ox + x) * 4
+    const i = (y * S + x) * 4
     data[i] = (hex >> 16) & 255
     data[i + 1] = (hex >> 8) & 255
     data[i + 2] = hex & 255
@@ -669,18 +668,4 @@ function paintBadge(img: ImageData, ox: number, oy: number, day: number, state: 
       putHex(cx + x, cy + y - 1, 0xffffff)
     }
   }
-}
-
-// Atlas de 6 x 4 medallones, uno por día, pintados según el estado de su puerta
-export function paintBadges(canvas: HTMLCanvasElement, states: Record<number, string>) {
-  canvas.width = BADGE * 6
-  canvas.height = BADGE * 4
-  const g = canvas.getContext('2d')!
-  const img = g.createImageData(canvas.width, canvas.height)
-  for (let day = 1; day <= 24; day++) {
-    const i = day - 1
-    const state = (states[day] ?? 'locked') as BadgeState
-    paintBadge(img, (i % 6) * BADGE, Math.floor(i / 6) * BADGE, day, LOOKS[state] ? state : 'locked')
-  }
-  g.putImageData(img, 0, 0)
 }

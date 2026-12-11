@@ -8,7 +8,7 @@ const { id = 'achievement-notification' } = Astro.props
 
 <div id={id} class="achievement-notification" role="status" aria-live="polite" aria-atomic="true">
   <div class="achievement-icon-container">
-    <img src="/achievement_01.webp" alt="Logro" class="achievement-icon" width="50" height="50" loading="lazy" decoding="async" />
+    <img data-default-icon="/achievement_01.webp" alt="Logro" class="achievement-icon" width="50" height="50" decoding="async" />
   </div>
   <div class="achievement-content">
     <p class="achievement-title">¡Logro desbloqueado!</p>

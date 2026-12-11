@@ -1544,6 +1544,27 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     width: 100%;
     text-align: center;
   }
+  .is-broadcast .boss:not([hidden]) {
+    background: #07051cda;
+    padding-top: 4px;
+  }
+  @media (min-width: 760px), (max-height: 520px) {
+    .is-broadcast .stage-hud {
+      top: max(8px, env(safe-area-inset-top));
+      gap: 2px;
+      width: min(420px, 52%);
+    }
+  }
+  .factory.is-broadcast .toast {
+    top: max(42px, calc(env(safe-area-inset-top) + 32px));
+    padding: 5px 8px;
+    font-size: 9px;
+  }
+  @media (max-width: 759px) and (min-height: 521px) {
+    .factory.is-broadcast .toast {
+      top: calc(max(10px, env(safe-area-inset-top)) + 78px);
+    }
+  }
   .boss[hidden] {
     display: none;
   }
@@ -3993,7 +4014,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
       say('No se pudo cargar la fase. Vuelve a cruzar la puerta para reintentarlo.')
     } else if (event.type === 'enter') {
       stageDay = event.day
-      stageStart = performance.now()
+      stageStart = performance.now() - (event.elapsed ?? 0) * 1000
       maxHearts = 0
       lastHearts = 0
       lastShield = undefined
@@ -4003,6 +4024,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
       showResult(false)
       root.classList.add('in-stage')
       root.classList.toggle('is-flying', event.kind === 'ships')
+      root.classList.toggle('is-broadcast', event.day === 14)
       leaveRing()
       openIris()
       audio.setTrack(event.boss ? 'boss' : 'stage', event.day)
@@ -4011,9 +4033,15 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
       $('[data-card-day]').textContent = `Casilla ${event.day}`
       $('[data-card-title]').textContent = event.title
       $('[data-card-intro]').textContent = event.intro
-      showCard(4200)
-    } else if (event.type === 'hud') paintHud(event.hud)
-    else if (event.type === 'pond') audio.setTrack('boss', stageDay)
+      if (!event.elapsed) showCard(4200)
+    } else if (event.type === 'hud') {
+      if (stageDay === 14 && event.hud.boss && !lastBossVisible) {
+        audio.setTrack('boss', stageDay)
+        clearTimeout(toastLater)
+        toast.classList.remove('is-visible')
+      }
+      paintHud(event.hud)
+    } else if (event.type === 'pond') audio.setTrack('boss', stageDay)
     else if (event.type === 'say') say(event.text)
     else if (event.type === 'hurt') {
       buzz(35)
@@ -4022,6 +4050,7 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     } else if (event.type === 'lose') {
       buzz([60, 40, 120])
       audio.play('lose')
+      $('[data-retry]').textContent = stageDay === 14 && lastBossVisible ? 'Reintentar desde el micro' : 'Reintentar'
       showResult(true)
     } else if (event.type === 'win') {
       buzz([30, 50, 30, 50, 90])
@@ -4050,10 +4079,10 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
     else if (event.type === 'call') ringCall(event.text)
     else if (event.type === 'special') {
       specialButton.classList.add('is-cooling')
-      window.setTimeout(() => specialButton.classList.remove('is-cooling'), 2500)
+      window.setTimeout(() => specialButton.classList.remove('is-cooling'), stageDay === 14 ? 1000 : 2500)
     } else if (event.type === 'exit') {
       stageDay = 0
-      root.classList.remove('in-stage', 'is-flying')
+      root.classList.remove('in-stage', 'is-flying', 'is-broadcast')
       leaveRing()
       clearTimeout(cardTimer)
       clearTimeout(toastLater)

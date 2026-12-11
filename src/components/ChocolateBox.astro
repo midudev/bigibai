@@ -3,8 +3,11 @@ import { isDayUnlocked, isExperienceEnabled } from '@/utils/campaign'
 
 const { now, unlockAllDoors } = Astro.locals
 const experienceEnabled = isExperienceEnabled(now)
-const chocolates = Array.from({ length: 24 }, (_, index) => index + 1)
-const chocolateLayers = Array.from({ length: 9 }, (_, index) => index)
+const chocolates = Array.from({ length: 24 }, (_, index) => {
+  const day = index + 1
+  const locked = !experienceEnabled || !isDayUnlocked(day, now, unlockAllDoors)
+  return { day, locked, src: `/2026/chocolates/${locked ? 'mini/' : ''}${day}.webp` }
+})
 ---
 
 <chocolate-box class="chocolate-box" data-open="false">
@@ -27,25 +30,16 @@ const chocolateLayers = Array.from({ length: 9 }, (_, index) => index)
           <span class="box-wall box-wall--top"></span>
           <span class="box-wall box-wall--bottom"></span>
           <span class="box-tray">
-            {chocolates.map((day) => (
+            {chocolates.map(({ day, locked, src }) => (
               <span
-                class:list={[
-                  'chocolate-well',
-                  { 'is-locked': !experienceEnabled || !isDayUnlocked(day, now, unlockAllDoors) },
-                ]}
+                class:list={['chocolate-well', { 'is-locked': locked }]}
                 style={`--delay: ${(day % 4) * 35 + Math.floor((day - 1) / 4) * 25}ms`}
-                data-shape={`/2026/chocolates/${day}.webp`}
               >
                 <span class="well-day">{day}</span>
                 <span class="chocolate-piece">
-                  {chocolateLayers.map((layer) => (
-                    <span
-                      class:list={['chocolate-slice', { 'chocolate-slice--back': layer === 0 }]}
-                      style={`--slice: ${layer}`}
-                    ></span>
-                  ))}
                   <img
-                    data-src={`/2026/chocolates/${day}.webp`}
+                    data-src={src}
+                    crossorigin="anonymous"
                     alt=""
                     width="120"
                     height="190"
@@ -125,21 +119,26 @@ const chocolateLayers = Array.from({ length: 9 }, (_, index) => index)
       let hovered = false
       let pinned = false
       let dismissed = false
-      let trayHydrated = false
       let frame = 0
 
       // Las 24 chocolatinas y sus capas 3D solo se cargan y pintan cuando el usuario interactúa con la caja
       const hydrateTray = () => {
-        if (trayHydrated) return
-        trayHydrated = true
-        this.dataset.trayReady = 'true'
-        for (const well of this.querySelectorAll<HTMLElement>('.chocolate-well[data-shape]')) {
-          well.style.setProperty('--chocolate-shape', `url('${well.dataset.shape}')`)
+        if (this.dataset.trayReady === 'true') return
+        const layers = document.createDocumentFragment()
+        for (let i = 0; i < 9; i++) {
+          const slice = document.createElement('span')
+          slice.className = 'chocolate-slice'
+          slice.style.setProperty('--slice', String(i))
+          layers.append(slice)
         }
         for (const img of this.querySelectorAll<HTMLImageElement>('.chocolate-piece img[data-src]')) {
+          const piece = img.parentElement!
           img.src = img.dataset.src!
+          piece.style.setProperty('--chocolate-shape', `url('${img.src}')`)
+          piece.prepend(layers.cloneNode(true))
           delete img.dataset.src
         }
+        this.dataset.trayReady = 'true'
       }
 
       const update = () => {
@@ -391,9 +390,6 @@ const chocolateLayers = Array.from({ length: 9 }, (_, index) => index)
   .chocolate-box:not([data-tray-ready='true']) .box-tray {
     visibility: hidden;
   }
-  .chocolate-box:not([data-tray-ready='true']) .chocolate-slice {
-    display: none;
-  }
   .chocolate-well {
     position: relative;
     display: flex;
@@ -440,7 +436,7 @@ const chocolateLayers = Array.from({ length: 9 }, (_, index) => index)
     transform: translateZ(9px);
     backface-visibility: hidden;
   }
-  .chocolate-slice {
+  .chocolate-piece > :global(.chocolate-slice) {
     position: absolute;
     inset: 0;
     display: block;
@@ -448,14 +444,14 @@ const chocolateLayers = Array.from({ length: 9 }, (_, index) => index)
     mask: var(--chocolate-shape) center / contain no-repeat;
     transform: translateZ(calc(var(--slice) * 1px));
   }
-  .chocolate-slice--back {
+  .chocolate-piece > :global(.chocolate-slice:first-child) {
     background: #4b2613;
   }
   /* Hasta que se desbloquea su día, cada chocolatina es solo una silueta negra */
   .is-locked .chocolate-piece img {
     filter: brightness(0);
   }
-  .is-locked .chocolate-slice {
+  .is-locked .chocolate-piece > :global(.chocolate-slice) {
     background: #000;
   }
   .box-rim {

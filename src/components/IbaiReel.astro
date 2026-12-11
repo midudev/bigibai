@@ -69,6 +69,7 @@ import ReelPhone from './ReelPhone.astro'
       }
 
       const open = () => {
+        if (!video.poster && video.dataset.poster) video.poster = video.dataset.poster
         dialog.showModal()
         video.muted = false
         video.play().catch(() => {

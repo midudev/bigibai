@@ -13,9 +13,11 @@ import {
   DepthTexture,
   DoubleSide,
   EdgesGeometry,
+  Float16BufferAttribute,
   Fog,
   InstancedMesh,
   LessEqualCompare,
+  LinearMipmapLinearFilter,
   LessEqualDepth,
   LineBasicMaterial,
   LineSegments,
@@ -45,8 +47,8 @@ import {
 } from 'three'
 import type { Object3D } from 'three'
 import { B, BELT, BLOCKS, D, FACING, FURNITURE, G, H, LOOT, SUPPLIES, W, at, beltPoint, buildProps, buildSkin, generate, type DoorSlot } from './world'
-import { buildLeaf, buildPorches, paintBadges, twinklePhases } from './doors'
-import { buildDecor } from './decor'
+import { BADGE, buildLeaf, paintBadge, twinklePhases } from './doors'
+import { buildScenery } from './decor'
 import { RECIPES, layout, needsTable } from './crafting'
 import { DOOR_T, FACE_PAINT, FLAT_ICONS, FURNITURE_MODELS, buildDoorPanel } from './furniture'
 import { BOX_SLOTS, createInventory, pack, unpack, type Slot } from './inventory'
@@ -126,7 +128,7 @@ export type CraftKind = 2 | 3 | 'chest' | 'supply'
 export type StageEvent =
   | { type: 'warp'; day: number }
   | { type: 'loadFailed' }
-  | { type: 'enter'; day: number; title: string; intro: string; weapon: Weapon; kind: StageKind; boss: boolean }
+  | { type: 'enter'; day: number; title: string; intro: string; weapon: Weapon; kind: StageKind; boss: boolean; elapsed?: number }
   | { type: 'hud'; hud: StageHud }
   | { type: 'hurt' }
   | { type: 'say'; text: string }
@@ -357,13 +359,25 @@ function glowTexture() {
   return tex
 }
 
-function badgeAtlas(states: Record<number, string>) {
-  const canvas = document.createElement('canvas')
-  paintBadges(canvas, states)
-  const tex = new CanvasTexture(canvas)
+function badgeAtlas(states: Record<number, DoorState>) {
+  const stride = BADGE * BADGE * 4
+  const pixels = new Uint8Array(stride * 24)
+  const tex = new DataArrayTexture(pixels, BADGE, BADGE, 24)
   tex.colorSpace = SRGBColorSpace
   tex.magFilter = NearestFilter
-  return { tex, canvas }
+  tex.minFilter = LinearMipmapLinearFilter
+  tex.generateMipmaps = true
+  let uploaded = false
+  tex.onUpdate = () => { uploaded = true }
+  const paintDay = (day: number) => {
+    const start = (day - 1) * stride
+    paintBadge(pixels.subarray(start, start + stride), day, states[day] ?? 'locked')
+    // Hasta la primera subida se necesita la textura completa.
+    if (uploaded) tex.addLayerUpdate(day - 1)
+    tex.needsUpdate = true
+  }
+  for (let day = 1; day <= 24; day++) paintDay(day)
+  return { tex, paintDay }
 }
 
 interface Save {
@@ -1519,15 +1533,32 @@ export async function createFactory(opts: FactoryOptions) {
 
   // Pórticos de las puertas, adornos de la isla y bombillas que titilan cada una a su ritmo
   if (!built) await yieldToMain()
-  const porchParts = built
-    ? { porches: unpackGeometry(built.porches), bulbs: unpackGeometry(built.porchBulbs) }
-    : buildPorches(slots)
-  if (!built) await yieldToMain()
-  const decorParts = built
-    ? { decor: unpackGeometry(built.decor), bulbs: unpackGeometry(built.decorBulbs) }
-    : buildDecor(original, world.lights, world.wheels, lowEnd)
-  const porches = castShadow(fixed(new Mesh(porchParts.porches, matProp)))
-  const decor = castShadow(fixed(new Mesh(decorParts.decor, matProp)))
+  const scenery = built?.scenery ?? buildScenery({ ...world, blocks: original }, lowEnd)
+  const porchBulbs = unpackGeometry(scenery.porchBulbs)
+  const decorBulbs = unpackGeometry(scenery.decorBulbs)
+  const vertices = scenery.sectors.reduce((n, sector) => n + sector.position.length / 3, 0)
+  const decor = castShadow(fixed(new BatchedMesh(scenery.sectors.length, vertices, vertices * 1.5, matProp)))
+  decor.frustumCulled = false
+  decor.perObjectFrustumCulled = true
+  decor.sortObjects = false
+  const maxVertices = Math.max(...scenery.sectors.map(sector => sector.position.length / 3))
+  const indices = Voxels.quadIndices(maxVertices)
+  for (const { position, normal, color, uv } of scenery.sectors) {
+    const geo = new BufferGeometry()
+    geo.setAttribute('position', new BufferAttribute(position, 3))
+    geo.setAttribute('normal', new BufferAttribute(normal, 3))
+    geo.setAttribute('color', new BufferAttribute(color, 4))
+    geo.setAttribute('uv', new BufferAttribute(uv, 2))
+    geo.setIndex(new BufferAttribute(indices.subarray(0, position.length / 2), 1))
+    decor.addInstance(decor.addGeometry(geo))
+    geo.dispose()
+  }
+  // BatchedMesh copia los bits a Uint16. Expón el mismo buffer como half-float
+  // para que WebGL interprete también el brillo (>1) y las UV negativas.
+  for (const key of ['color', 'uv']) {
+    const attr = decor.geometry.getAttribute(key)
+    decor.geometry.setAttribute(key, new Float16BufferAttribute(attr.array.buffer as ArrayBuffer, attr.itemSize))
+  }
   const bulbMat = new ShaderMaterial({
     uniforms: {
       uTime: skyUniforms.uTime,
@@ -1561,12 +1592,12 @@ export async function createFactory(opts: FactoryOptions) {
       }`,
   })
   const bulbs = fixed(new Group())
-  bulbs.add(new Mesh(twinklePhases(porchParts.bulbs), bulbMat), new Mesh(twinklePhases(decorParts.bulbs), bulbMat))
+  bulbs.add(new Mesh(twinklePhases(porchBulbs), bulbMat), new Mesh(twinklePhases(decorBulbs), bulbMat))
   for (const mesh of bulbs.children) {
     mesh.matrixAutoUpdate = false
     mesh.updateMatrix()
   }
-  disposables.push(porchParts.porches, porchParts.bulbs, decorParts.decor, decorParts.bulbs, bulbMat)
+  disposables.push(decor, porchBulbs, decorBulbs, bulbMat)
 
   // Portales: un remolino pixelado en el hueco de cada puerta abierta
   const portalGeo = new BufferGeometry()
@@ -1600,30 +1631,42 @@ export async function createFactory(opts: FactoryOptions) {
   const portals = new Mesh(portalGeo, portalMat)
   fixed(portals)
   disposables.push(portalGeo, portalMat)
+  // Un quad fijo por puerta. Solo cambian los índices visibles y el estado.
+  const portalPos = new Float32Array(slots.length * 12)
+  const portalUv = new Float32Array(slots.length * 8)
+  const portalDone = new BufferAttribute(new Float32Array(slots.length * 4), 1)
+  const portalIndex = new BufferAttribute(new Uint16Array(slots.length * 6), 1)
+  slots.forEach((slot, i) => {
+    const cx = slot.cx - slot.nx * 0.47
+    const cz = slot.cz - slot.nz * 0.47
+    const rx = (slot.nz * slot.w) / 2
+    const rz = (-slot.nx * slot.w) / 2
+    const top = slot.y + slot.h
+    portalPos.set([cx - rx, slot.y, cz - rz, cx + rx, slot.y, cz + rz, cx + rx, top, cz + rz, cx - rx, top, cz - rz], i * 12)
+    portalUv.set(QUAD_UV, i * 8)
+  })
+  portalGeo.setAttribute('position', new BufferAttribute(portalPos, 3))
+  portalGeo.setAttribute('uv', new BufferAttribute(portalUv, 2))
+  portalGeo.setAttribute('aDone', portalDone)
+  portalGeo.setIndex(portalIndex)
   const buildPortals = () => {
-    const pos: number[] = []
-    const uv: number[] = []
-    const done: number[] = []
-    const idx: number[] = []
-    slots.forEach((slot) => {
-      if (!isOpen(slot.day)) return
-      const cx = slot.cx - slot.nx * 0.47
-      const cz = slot.cz - slot.nz * 0.47
-      const rx = (slot.nz * slot.w) / 2
-      const rz = (-slot.nx * slot.w) / 2
-      const top = slot.y + slot.h
-      const base = pos.length / 3
-      pos.push(cx - rx, slot.y, cz - rz, cx + rx, slot.y, cz + rz, cx + rx, top, cz + rz, cx - rx, top, cz - rz)
-      uv.push(...QUAD_UV)
-      for (let k = 0; k < 4; k++) done.push(states[slot.day] === 'done' ? 1 : 0)
-      idx.push(base, base + 1, base + 2, base, base + 2, base + 3)
-    })
-    portalGeo.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3))
-    portalGeo.setAttribute('uv', new BufferAttribute(new Float32Array(uv), 2))
-    portalGeo.setAttribute('aDone', new BufferAttribute(new Float32Array(done), 1))
-    portalGeo.setIndex(idx)
-    if (pos.length) portalGeo.computeBoundingSphere()
-    portals.visible = pos.length > 0 && !stage
+    const idx = portalIndex.array
+    let count = 0
+    for (let i = 0; i < slots.length; i++) {
+      const day = slots[i].day
+      if (!isOpen(day)) continue
+      const base = i * 4
+      portalDone.array.fill(states[day] === 'done' ? 1 : 0, base, base + 4)
+      idx[count++] = base
+      idx[count++] = base + 1
+      idx[count++] = base + 2
+      idx[count++] = base
+      idx[count++] = base + 2
+      idx[count++] = base + 3
+    }
+    portalIndex.needsUpdate = portalDone.needsUpdate = true
+    portalGeo.setDrawRange(0, count)
+    portals.visible = count > 0 && !stage
   }
 
   // Haz de luz vertical sobre la siguiente puerta pendiente de completar para guiar al jugador
@@ -1728,30 +1771,28 @@ export async function createFactory(opts: FactoryOptions) {
   const BADGES = slots.length
   const numGeo = new BufferGeometry()
   const nPos = new Float32Array(BADGES * 4 * 3)
-  const nUv = new Float32Array(BADGES * 4 * 2)
+  const nUv = new Float32Array(BADGES * 4 * 3)
   const nPulse = new Float32Array(BADGES * 4)
   const nIdx = new Uint16Array(BADGES * 6)
   const corners = [-1, -1, 1, -1, 1, 1, -1, 1]
   slots.forEach((slot, i) => {
     const { c, u, v } = slot.signs[0]
     const d = slot.day - 1
-    const u0 = (d % 6) / 6
-    const v0 = 1 - Math.floor(d / 6) / 4
     for (let k = 0; k < 4; k++) {
       const a = corners[k * 2]
       const b = corners[k * 2 + 1]
       nPos.set([c[0] + u[0] * a + v[0] * b, c[1] + u[1] * a + v[1] * b, c[2] + u[2] * a + v[2] * b], (i * 4 + k) * 3)
-      nUv.set([u0 + (a > 0 ? 1 / 6 : 0), v0 - (b > 0 ? 0 : 1 / 4)], (i * 4 + k) * 2)
+      nUv.set([a > 0 ? 1 : 0, b > 0 ? 0 : 1, d], (i * 4 + k) * 3)
     }
     nIdx.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3], i * 6)
   })
   numGeo.setAttribute('position', new BufferAttribute(nPos, 3))
-  numGeo.setAttribute('uv', new BufferAttribute(nUv, 2))
+  numGeo.setAttribute('aBadge', new BufferAttribute(nUv, 3))
   numGeo.setAttribute('aPulse', new BufferAttribute(nPulse, 1))
   numGeo.setIndex(new BufferAttribute(nIdx, 1))
   let disposed = false
   await yieldToMain()
-  const { tex: atlas, canvas: atlasCanvas } = badgeAtlas(states)
+  const { tex: atlas, paintDay } = badgeAtlas(states)
   const numMat = new ShaderMaterial({
     uniforms: {
       uMap: { value: atlas },
@@ -1761,31 +1802,32 @@ export async function createFactory(opts: FactoryOptions) {
       uMotion: { value: reducedMotion ? 0 : 1 },
     },
     vertexShader: `
+      attribute vec3 aBadge;
       attribute float aPulse;
-      varying vec2 vUv;
+      varying vec3 vUv;
       varying float vPulse;
       varying float vDepth;
       void main() {
-        vUv = uv;
+        vUv = aBadge;
         vPulse = aPulse;
         vec4 mv = modelViewMatrix * vec4(position, 1.0);
         vDepth = -mv.z;
         gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: `
-      uniform sampler2D uMap;
+      uniform highp sampler2DArray uMap;
       uniform float uTime;
       uniform float uMotion;
       uniform vec3 uFog;
       uniform vec3 uAmbient;
-      varying vec2 vUv;
+      varying vec3 vUv;
       varying float vPulse;
       varying float vDepth;
       void main() {
-        vec4 c = texture2D(uMap, vUv);
+        vec4 c = texture(uMap, vUv);
         if (c.a < 0.5) discard;
         // De noche el medallón sigue encendido; el de hoy late y lo cruza un brillo
-        vec2 cell = fract(vUv * vec2(6.0, 4.0));
+        vec2 cell = vec2(vUv.x, 1.0 - vUv.y);
         float sweep = fract(uTime * 0.32) * 2.6 - 0.8;
         float shine = (1.0 - smoothstep(0.0, 0.07, abs(cell.x + cell.y - sweep * 2.0))) * vPulse * uMotion;
         vec3 col = c.rgb * mix(uAmbient, vec3(1.0), 0.75) * (1.0 + vPulse * uMotion * (0.18 + 0.18 * sin(uTime * 4.0)));
@@ -1805,10 +1847,6 @@ export async function createFactory(opts: FactoryOptions) {
     for (const { index } of doorLeaves[i]) doorBatch.setColorAt(index, color)
     for (let k = 0; k < 4; k++) nPulse[i * 4 + k] = state === 'today' ? 1 : 0
     numGeo.attributes.aPulse.needsUpdate = true
-  }
-  const paintBadgeAtlas = () => {
-    paintBadges(atlasCanvas, states)
-    atlas.needsUpdate = true
   }
   slots.forEach((slot, i) => {
     doorAngle[i] = doorGoal[i] = isOpen(slot.day) ? OPEN_ANGLE : 0
@@ -2220,7 +2258,7 @@ export async function createFactory(opts: FactoryOptions) {
     mesh.frustumCulled = false
     disposables.push(mesh.geometry)
   }
-  const hubObjects: Object3D[] = [...playerPanels, ...furnitureModels.values(), doorBatch, porches, decor, bulbs, portals, beacon, numbers, propBatch, figures, galletin, yeti, judge, breakfast, ...streamers.map((s) => s.group), santa, peers.group]
+  const hubObjects: Object3D[] = [...playerPanels, ...furnitureModels.values(), doorBatch, decor, bulbs, portals, beacon, numbers, propBatch, figures, galletin, yeti, judge, breakfast, ...streamers.map((s) => s.group), santa, peers.group]
 
   // Sombras de contacto: un disco pixelado bajo cada personaje, todos en una sola malla
   const BLOBS = 96
@@ -2790,14 +2828,14 @@ export async function createFactory(opts: FactoryOptions) {
   }
   const setState = (day: number, state: DoorState) => {
     const i = byDay.get(day)
-    if (i === undefined) return
+    if (i === undefined || states[day] === state) return
     states[day] = state
     paintDoor(i)
-    paintBadgeAtlas()
+    paintDay(day)
     syncDoorCell(i)
     doorGoal[i] = isOpen(day) ? OPEN_ANGLE : 0
     buildPortals()
-  updateBeacon()
+    updateBeacon()
   }
   const tapDoor = (i: number) => {
     const { day } = slots[i]
@@ -2918,7 +2956,7 @@ export async function createFactory(opts: FactoryOptions) {
     call: (text) => opts.onStage({ type: 'call', text }),
   }
   let loadingStage = false
-  const enterStage = async (day: number, ring = false, pond?: StageDef['pond']) => {
+  const enterStage = async (day: number, ring = false, retry?: StageDef) => {
     if (loadingStage) return false
     loadingStage = true
     let bundle
@@ -2938,6 +2976,8 @@ export async function createFactory(opts: FactoryOptions) {
     persist()
     stage?.run.dispose()
     const def = bundle.buildStage(day)
+    const pond = retry?.pond
+    if (retry?.mic && def.ships === 2) def.mic = retry.mic
     if (pond && def.boss === 'dragon') {
       def.pond = pond
       def.spawn = { x: 48, y: 8, z: 59, yaw: 0 }
@@ -2995,7 +3035,7 @@ export async function createFactory(opts: FactoryOptions) {
     stage.run = bundle.start(stageCtx, def)
     shadowDirty = true
     setHand()
-    opts.onStage({ type: 'enter', day, title: def.title, intro: def.intro, weapon: def.weapon, kind: def.kind, boss: (!!def.boss && (def.boss !== 'dragon' || !!pond)) || def.kind === 'horde' || def.kind === 'hunt' || def.ships === 4 })
+    opts.onStage({ type: 'enter', day, elapsed: def.mic?.elapsed, title: def.title, intro: def.intro, weapon: def.weapon, kind: def.kind, boss: (!!def.boss && (def.boss !== 'dragon' || !!pond)) || def.kind === 'horde' || def.kind === 'hunt' || def.ships === 4 })
     emitHud({})
     return true
   }
@@ -3039,7 +3079,7 @@ export async function createFactory(opts: FactoryOptions) {
     hubTerrain.visible = true
     hubGlows.visible = true
     for (const obj of hubObjects) obj.visible = true
-    if (!portalGeo.index?.count) portals.visible = false
+    if (!portalGeo.drawRange.count) portals.visible = false
     if (!hasBeacon) beacon.visible = false
     blobStage = 0
     updateSky()
@@ -4020,8 +4060,7 @@ export async function createFactory(opts: FactoryOptions) {
           if (state !== 'locked') {
             doorGoal[flyState.doorIndex] = OPEN_ANGLE
             if (state !== 'opened' && state !== 'done') {
-              states[flyState.day] = 'opened'
-              buildPortals()
+              setState(flyState.day, 'opened')
             }
           }
         }
@@ -4500,11 +4539,9 @@ export async function createFactory(opts: FactoryOptions) {
       const state = states[day] ?? 'locked'
       if (state === 'locked') return false
       if (state !== 'opened' && state !== 'done') {
-        states[day] = 'opened'
-        doorGoal[i] = OPEN_ANGLE
+        setState(day, 'opened')
         doorAngle[i] = OPEN_ANGLE
         writeDoor(i)
-        buildPortals()
       }
       return enterStage(day)
     },
@@ -4540,7 +4577,7 @@ export async function createFactory(opts: FactoryOptions) {
       })
     },
     retryStage() {
-      if (stage) void enterStage(stage.def.day, ringDay === stage.def.day, stage.def.pond)
+      if (stage) void enterStage(stage.def.day, ringDay === stage.def.day, stage.def)
     },
     // Solo para pruebas: piloto automático, velocidad del tiempo y lectura del estado
     debug: {

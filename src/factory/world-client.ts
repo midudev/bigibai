@@ -1,3 +1,4 @@
+import type { buildScenery } from './decor'
 import type { ChunkArrays } from './terrain'
 import type { PackedGeometry } from './voxels'
 import type { generate } from './world'
@@ -5,10 +6,7 @@ import type { WorldRequest } from './world.worker'
 
 export interface BuiltWorld {
   world: ReturnType<typeof generate>
-  porches: PackedGeometry
-  porchBulbs: PackedGeometry
-  decor: PackedGeometry
-  decorBulbs: PackedGeometry
+  scenery: ReturnType<typeof buildScenery>
 }
 export interface BuiltTerrain {
   lightVol: Uint8Array

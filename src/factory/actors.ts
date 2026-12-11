@@ -6,6 +6,7 @@ import type { BufferGeometry, Material, Scene } from 'three'
 import type { BossState, Target } from './bosses'
 import type { createBoxing } from './boxing'
 import { buildOni, createKoiTrail } from './koi'
+import { buildMarbleGate, createMarbles } from './marbles'
 import { DAMAGE } from './stats'
 import { Voxels } from './voxels'
 import type { Cookie, StageDef } from './stages'
@@ -412,6 +413,7 @@ const MODEL_BUILDERS = {
     balloon.box(-0.5, 1.5, 0.7, 0.3, 0.35, 0.04, 0xffffff, glow)
     return balloon.build()
   },
+  marbleGate: buildMarbleGate,
   marble: () => {
     const marble = new Voxels(56)
     marble.box(-0.6, -0.6, -0.6, 1.2, 1.2, 1.2, 0xffffff)
@@ -419,6 +421,8 @@ const MODEL_BUILDERS = {
     marble.box(-0.4, -0.8, -0.4, 0.8, 1.6, 0.8, 0xe8e8e8)
     marble.box(-0.4, -0.4, -0.8, 0.8, 0.8, 1.6, 0xe8e8e8)
     marble.box(-0.82, -0.12, -0.12, 1.64, 0.24, 0.24, 0xffffff, glow)
+    marble.box(-0.12, -0.82, -0.41, 0.24, 1.64, 0.82, 0xffffff, glow)
+    marble.box(-0.12, -0.41, -0.82, 0.24, 0.82, 1.64, 0xffffff, glow)
     return marble.build()
   },
   ember: () => {
@@ -1653,54 +1657,8 @@ export function createGround(
     warn(globe.x, globe.z, 0.1, 0.5 + Math.max(0, globe.y - arena.y) * 0.12, 0)
   }
 
-  // Canicas que bajan la rampa sin frenar
   const lane = def.lane
-  const laneTop = (z: number) => (lane ? lane.y + 1 + (lane.step ? Math.max(0, Math.floor((80 - Math.max(z, lane.z1)) / lane.step)) : 0) : 0)
-  const MARBLES = [0xe0489a, 0x21c7b0, 0xf8b132, 0x8a55e0, 0x3a74c4, 0xc8323c, 0x9be04a]
-  const marble = Array.from({ length: def.kind === 'ramp' ? MARBLES.length + Math.round(def.level * 4) : 0 }, (_, i) => ({ x: 0, y: 0, z: 0, vx: 0, vz: 0, wait: 2 + i * 1.3, roll: 0, hidden: true }))
-  const marbles = marble.length ? add(new InstancedMesh(models.marble, ctx.mat, marble.length)) : null
-  marble.forEach((_, i) => {
-    marbles!.setColorAt(i, color.set(MARBLES[i % MARBLES.length]))
-    marbles!.setMatrixAt(i, hide)
-  })
-  const axis = new Vector3(1, 0, 0)
-  const updateMarbles = (dt: number) => {
-    if (!marbles || !lane) return
-    let dirty = false
-    for (let i = 0; i < marble.length; i++) {
-      const item = marble[i]
-      if (item.wait > 0) {
-        item.wait -= dt
-        if (item.wait > 0) {
-          if (!item.hidden) {
-            marbles.setMatrixAt(i, hide)
-            item.hidden = true
-            dirty = true
-          }
-          continue
-        }
-        // Sale de arriba por un carril al azar; algunas bajan haciendo eses
-        Object.assign(item, {
-          x: lane.x0 + 1 + Math.random() * (lane.x1 - lane.x0 - 1), z: lane.z1 - 2, y: laneTop(lane.z1) + 0.8,
-          vz: (6.5 + Math.random() * 3.5) * hard, vx: i % 3 === 0 ? (Math.random() < 0.5 ? 3 : -3) : 0,
-        })
-      }
-      item.z += item.vz * dt
-      item.x += item.vx * dt
-      if (item.x < lane.x0 + 0.8 || item.x > lane.x1 + 0.2) item.vx = Math.abs(item.vx) * (item.x < lane.x0 + 0.8 ? 1 : -1)
-      // Cae de escalón en escalón
-      item.y = Math.max(laneTop(item.z) + 0.8, item.y - 14 * dt)
-      item.roll += item.vz * dt
-      if (item.z > lane.z0 + 1) item.wait = 0.4 + Math.random() * 1.6
-      if (Math.hypot(pos.x - item.x, pos.y + 0.9 - item.y, pos.z - item.z) < 1.35) ctx.hurt(pos.x - item.x, 1)
-      q.setFromAxisAngle(axis, item.roll / 0.8)
-      marbles.setMatrixAt(i, m4.compose(p.set(item.x, item.y, item.z), q, s.set(1, 1, 1)))
-      item.hidden = false
-      dirty = true
-      ctx.blob(item.x, item.y - 0.8, item.z, 0.8)
-    }
-    if (dirty) marbles.instanceMatrix.needsUpdate = true
-  }
+  const marbles = def.kind === 'ramp' && lane ? createMarbles(ctx, lane, models, add) : null
 
   // Trampas del parkour: los sopletes avisan con una llama pequeña y las prensas tiemblan antes de caer
   const JET = { off: 1.3, warn: 0.5, on: 1.2 }
@@ -2683,7 +2641,7 @@ export function createGround(
       updateRebellion(dt)
       updateSeeds(dt)
       updateGlobe(dt)
-      updateMarbles(dt)
+      marbles?.update(dt)
       updateTraps()
       updatePlatforms(dt)
       updateCrumbles(dt)
@@ -2707,7 +2665,9 @@ export function createGround(
       }
       for (let i = checkpoint + 1; i < def.checkpoints.length; i++) {
         const c = def.checkpoints[i]
-        if (Math.hypot(c[0] - pos.x, c[1] - pos.y, c[2] - pos.z) < 1.6) {
+        // La franja dorada cubre los tres carriles de la escalera.
+        const dx = marbles && lane && pos.x >= lane.x0 && pos.x < lane.x1 + 1 ? 0 : c[0] - pos.x
+        if (Math.hypot(dx, c[1] - pos.y, c[2] - pos.z) < 1.6) {
           checkpoint = i
           ctx.checkpoint(c[0], c[1], c[2])
           ctx.sound('checkpoint')
@@ -2842,6 +2802,7 @@ export function createGround(
       }
       ctx.sound('swing')
       ctx.shake(0.25)
+      marbles?.smash()
       for (let i = 0; i < 12; i++) {
         const a = (i / 12) * Math.PI * 2
         ctx.burst(pos.x - 0.5 + Math.cos(a) * 2.6, pos.y + 0.6, pos.z - 0.5 + Math.sin(a) * 2.6, 0xdfe8ff, 2)

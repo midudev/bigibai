@@ -25,10 +25,9 @@ export function showAchievement(
     if (textEl) textEl.textContent = options.description
   }
 
-  if (options.icon) {
-    const iconEl = notification.querySelector('.achievement-icon') as HTMLImageElement
-    if (iconEl) iconEl.src = options.icon
-  }
+  const iconEl = notification.querySelector<HTMLImageElement>('.achievement-icon')
+  const icon = options.icon || iconEl?.dataset.defaultIcon
+  if (iconEl && icon) iconEl.src = icon
 
   // Reproducir sonido
   const audio = new Audio('/achievement-sound.mp3')
