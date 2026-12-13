@@ -22,8 +22,8 @@ export async function verifyTurnstile(token: string, ip: string): Promise<boolea
     const response = await fetch(SITEVERIFY_URL, { method: 'POST', body })
     const { success } = (await response.json()) as { success: boolean }
     return success === true
-  } catch (error) {
-    console.error('[TURNSTILE] Error al validar el token', error)
+  } catch {
+    console.error('[TURNSTILE] Error al validar el token')
     return false
   }
 }

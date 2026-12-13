@@ -4,7 +4,6 @@ import Button from '@/components/Button.astro'
 import BrandLogo from '@/components/ui/BrandLogo.astro'
 import { CAMPAIGN } from '@/data/campaign'
 import { getUserCouponCount } from '@/services/coupons'
-import { isAdmin } from '@/utils/admin'
 
 interface Props {
   participationCount?: number
@@ -56,7 +55,7 @@ const links = [
         <div class="account-dropdown">
           <p>{displayName}</p>
           <a href="/dashboard">Mis participaciones</a>
-          {isAdmin(user.id) && <a href="/admin">Administración</a>}
+          {Astro.locals.adminVerified && <a href="/admin">Administración</a>}
           <form action="/api/auth/signout" method="post" data-astro-reload>
             <button id="header-logout-btn" type="submit">
               Cerrar sesión

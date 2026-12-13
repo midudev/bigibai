@@ -3,7 +3,6 @@ import PageLayout from '@/layouts/PageLayout.astro'
 import AdminOverview from '@/components/admin/AdminOverview.astro'
 import { supabaseAdmin } from '@/supabase-admin'
 import { getUserCouponCount } from '@/services/coupons'
-import { isAdmin } from '@/utils/admin'
 import { CAMPAIGN } from '@/data/campaign'
 import { TOTAL_COUPONS } from 'astro:env/server'
 
@@ -13,9 +12,7 @@ if (!Astro.locals.user) {
   return Astro.rewrite('/404')
 }
 
-// Verificar que el email del usuario esté en la lista de admins
-const userId = Astro.locals.user.id
-if (!isAdmin(userId)) {
+if (!Astro.locals.adminVerified) {
   Astro.response.status = 404
   return Astro.rewrite('/404')
 }

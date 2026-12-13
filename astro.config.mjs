@@ -35,8 +35,8 @@ export default defineConfig({
   env: {
     schema: {
       PUBLIC_SUPABASE_URL: envField.string({ context: 'server', access: 'secret' }),
-      // Clave secreta (sb_secret_…) de los dos clientes de Supabase. Sb-Forwarded-For solo se acepta con
-      // una clave de este tipo
+      PUBLIC_SUPABASE_KEY: envField.string({ context: 'server', access: 'secret' }),
+      // Sólo para el cliente de datos y el reenvío de IP en llamadas concretas de Auth.
       SUPABASE_SECRET_KEY: envField.string({ context: 'server', access: 'secret' }),
       TURNSTILE_SECRET_KEY: envField.string({ context: 'server', access: 'secret', optional: true }),
       COUPON_HMAC_SECRET: envField.string({ context: 'server', access: 'secret', optional: true }),

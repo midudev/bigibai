@@ -30,7 +30,7 @@ export const POST: APIRoute = async ({ request, url, redirect, cookies }) => {
     })
 
     if (error) {
-      console.error('Error starting OAuth sign in:', error)
+      console.error('[AUTH_OAUTH_ERROR]')
       return redirect('/registro?error=auth_failed')
     }
 

@@ -21,7 +21,7 @@ export function getUserAchievements(locals: App.Locals): Promise<UserAchievement
         .maybeSingle()
 
       if (error) {
-        console.error('[USER_ACHIEVEMENTS_ERROR]', { userId, error })
+        console.error('[USER_ACHIEVEMENTS_ERROR]')
         return {}
       }
 
@@ -36,7 +36,7 @@ export function getUserAchievements(locals: App.Locals): Promise<UserAchievement
 
 export async function grantAchievement(userId: string, achievementId: string) {
   if (!Object.hasOwn(ACHIEVEMENTS, achievementId)) {
-    console.error(`Achievement ${achievementId} does not exist`)
+    console.error('[ACHIEVEMENT_UNKNOWN]')
     return { success: false, error: 'Achievement not found' }
   }
 
@@ -49,8 +49,8 @@ export async function grantAchievement(userId: string, achievementId: string) {
     })
 
     if (grantError) {
-      console.error('Error granting achievement:', grantError)
-      return { success: false, error: grantError.message }
+      console.error('Error granting achievement')
+      return { success: false, error: 'Error granting achievement' }
     }
 
     // 2. Check if already earned
@@ -70,8 +70,8 @@ export async function grantAchievement(userId: string, achievementId: string) {
         image: achievement.image,
       }
     }
-  } catch (error) {
-    console.error('Unexpected error granting achievement:', error)
+  } catch {
+    console.error('Unexpected error granting achievement')
     return { success: false, error: 'Unexpected error' }
   }
 }

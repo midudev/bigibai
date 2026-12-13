@@ -11,6 +11,7 @@ export default defineConfig({
 		previewUrls: false,
 		observability: {
 			enabled: true,
+			redactQueryString: true,
 			logs: {
 				invocationLogs: false,
 			},

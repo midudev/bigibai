@@ -1,8 +1,9 @@
 import { env } from 'cloudflare:workers'
 
-// Bindings de rate limiting de Cloudflare (`ratelimits` en wrangler.jsonc).
+// Bindings de rate limiting de Cloudflare (cloudflare.config.ts).
 // Los contadores son por ubicación de Cloudflare y la ventana es de 60 segundos
 const LIMITERS = {
+  cspReport: 'CSP_REPORT_LIMITER',
   magicLinkEmail: 'MAGIC_LINK_EMAIL_LIMITER',
   magicLinkIp: 'MAGIC_LINK_IP_LIMITER',
   couponIp: 'COUPON_IP_LIMITER',

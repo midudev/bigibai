@@ -1,4 +1,3 @@
-import { isAdmin } from '@/utils/admin'
 import { getUserCouponCount } from '@/services/coupons'
 
 // Solo servidor: depende de astro:env/server, así que la build falla si algo del cliente lo importa.
@@ -583,6 +582,6 @@ export const getPrize = (day: number): Prize | undefined => PRIZES[day - 1]
 // Lo ve quien tiene un calendario registrado o es admin
 export async function canSeePrizes(locals: App.Locals): Promise<boolean> {
   if (!locals.user) return false
-  if (isAdmin(locals.user.id)) return true
+  if (locals.adminVerified) return true
   return (await getUserCouponCount(locals)) > 0
 }

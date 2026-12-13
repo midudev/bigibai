@@ -2,8 +2,7 @@ import { z } from 'astro:schema'
 
 export const emailSchema = z
   .string({
-    required_error: 'El email es requerido',
-    invalid_type_error: 'El email debe ser un texto',
+    error: (issue) => issue.input === undefined ? 'El email es requerido' : 'El email debe ser un texto',
   })
   .trim() // Elimina espacios en blanco
   .min(1, 'El email no puede estar vacío')

@@ -23,6 +23,8 @@ export default defineConfig({
 		observability: {
 			enabled: true,
 			redactQueryString: true,
+			// Conservar sólo los eventos de aplicación, sin peticiones automáticas.
+			logs: { invocationLogs: false },
 		},
 		triggers: [
 			triggers.fetch({
@@ -65,6 +67,11 @@ export default defineConfig({
 					limit: 5,
 					period: 60,
 				},
+			}),
+			// Una muestra acotada de informes CSP por ubicación, sin usar datos de usuario.
+			CSP_REPORT_LIMITER: bindings.rateLimit({
+				namespace: "2026007",
+				simple: { limit: 60, period: 60 },
 			}),
 			// Logros: cada juego los pide una vez al ganar; cada petición son dos consultas a la base
 			ACHIEVEMENT_USER_LIMITER: bindings.rateLimit({

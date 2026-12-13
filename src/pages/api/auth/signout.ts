@@ -7,7 +7,7 @@ export const POST: APIRoute = async ({ request, cookies, redirect }) => {
 
   const { error } = await supabase.auth.signOut()
   if (error) {
-    return new Response(error.message, { status: 500 })
+    return new Response('No se pudo cerrar la sesión', { status: 500 })
   }
 
   clearUserCache(cookies)

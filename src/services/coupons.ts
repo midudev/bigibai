@@ -9,7 +9,7 @@ export async function countUserCoupons(userId: string): Promise<number | undefin
     .eq('used_by', userId)
     .eq('is_used', true)
 
-  if (error) console.error('[COUPON_COUNT_ERROR]', { userId, error })
+  if (error) console.error('[COUPON_COUNT_ERROR]')
 
   return count ?? undefined
 }

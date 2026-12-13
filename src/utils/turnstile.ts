@@ -33,7 +33,7 @@ function loadTurnstile(): Promise<Turnstile> {
       scriptPromise = undefined
       reject(new Error('No se ha podido cargar Turnstile'))
     })
-    document.head.append(script)
+    document.head.appendChild(script)
   })
   return scriptPromise
 }

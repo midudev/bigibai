@@ -17,3 +17,11 @@ bun run dev
 ```
 
 Sin las credenciales de Supabase en `.env` solo funciona la parte visual.
+
+## Pruebas
+
+Las pruebas de la aplicación se ejecutan sin conexión a la base de datos.
+
+```bash
+bun test tests/security.test.js
+```

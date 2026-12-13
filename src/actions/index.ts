@@ -46,6 +46,13 @@ function getRateLimitIpKey(ip: string): string {
     .join(':')}::/64`
 }
 
+const COUPON_ERRORS: Record<string, string> = {
+  invalid: 'Este cupón no es válido',
+  used: 'Este cupón ya ha sido utilizado previamente',
+  same_user: 'Ya has usado este cupón en tu cuenta anteriormente',
+  duplicate: 'Este cupón ya ha sido reutilizado el máximo de veces permitidas',
+}
+
 const MAGIC_LINK_COOLDOWN_SECONDS = 60
 
 // Supabase impone una espera de 60 s entre enlaces al mismo correo
@@ -80,7 +87,7 @@ function formatMagicLinkCooldownMessage(seconds: number): string {
 
 async function assertAchievementRateLimit(userId: string) {
   if (await checkRateLimit('achievementUser', userId)) return
-  console.warn('[RATE_LIMIT_BLOCK_ACHIEVEMENT]', { userId })
+  console.warn('[RATE_LIMIT_BLOCK_ACHIEVEMENT]')
   throw new ActionError({ code: 'TOO_MANY_REQUESTS', message: RATE_LIMIT_MESSAGE })
 }
 
@@ -103,7 +110,7 @@ export const server = {
       const rateLimitIp = getRateLimitIpKey(ip)
 
       const rateLimited = (bucket: 'email' | 'ip') => {
-        console.warn('[RATE_LIMIT_BLOCK_MAGIC_LINK]', { bucket, ip })
+        console.warn('[RATE_LIMIT_BLOCK_MAGIC_LINK]', { bucket })
         return new ActionError({ code: 'TOO_MANY_REQUESTS', message: RATE_LIMIT_MESSAGE })
       }
 
@@ -138,8 +145,6 @@ export const server = {
           if (retryAfter !== null) {
             console.warn('[RATE_LIMIT_BLOCK_MAGIC_LINK]', {
               bucket: 'supabase',
-              ip,
-              retryAfter,
             })
             throw new ActionError({
               code: 'TOO_MANY_REQUESTS',
@@ -147,10 +152,7 @@ export const server = {
             })
           }
 
-          console.error('[MAGIC_LINK_ERROR]', {
-            ip,
-            error: error.message,
-          })
+          console.error('[MAGIC_LINK_ERROR]')
 
           // No revelar si el email existe o no por seguridad
           throw new ActionError({
@@ -169,10 +171,7 @@ export const server = {
           throw error
         }
 
-        console.error('[MAGIC_LINK_UNEXPECTED_ERROR]', {
-          ip,
-          error,
-        })
+        console.error('[MAGIC_LINK_UNEXPECTED_ERROR]')
 
         throw new ActionError({
           code: 'INTERNAL_SERVER_ERROR',
@@ -186,8 +185,7 @@ export const server = {
     input: z.object({
       coupon: z
         .string({
-          required_error: 'El código del cupón es requerido',
-          invalid_type_error: 'El código del cupón debe ser un texto',
+          error: (issue) => issue.input === undefined ? 'El código del cupón es requerido' : 'El código del cupón debe ser un texto',
         })
         .trim()
         .min(1, 'El código del cupón no puede estar vacío')
@@ -230,7 +228,7 @@ export const server = {
       const failed = (!byIp && 'ip') || (!byUser && 'user') || null
 
       if (failed) {
-        console.warn('[RATE_LIMIT_BLOCK_COUPON]', { bucket: failed, ip, userId: user.id })
+        console.warn('[RATE_LIMIT_BLOCK_COUPON]', { bucket: failed })
 
         throw new ActionError({
           code: 'TOO_MANY_REQUESTS',
@@ -259,189 +257,21 @@ export const server = {
       try {
         const couponHash = hashCoupon(normalizedCoupon)
 
-        // Verificar primero si el cupón existe y su estado
-        const { data: existingCoupon, error: checkError } = await supabaseAdmin
-          .from('coupons')
-          .select('id, is_used, is_reactivable, hash, used_by')
-          .eq('hash', couponHash)
-          .maybeSingle()
+        const { data: result, error } = await supabaseAdmin.rpc('redeem_coupon', {
+          p_hash: couponHash,
+          p_user_id: user.id,
+          p_ip: ip,
+        })
 
-        if (checkError) {
-          console.error('[COUPON_CHECK_ERROR]', {
-            ip,
-            userId: user.id,
-            error: checkError,
-          })
+        if (error || result !== 'ok') {
+          if (!error && typeof result === 'string' && Object.hasOwn(COUPON_ERRORS, result)) {
+            throw new ActionError({ code: 'BAD_REQUEST', message: COUPON_ERRORS[result] })
+          }
+          console.error('[COUPON_REDEMPTION_ERROR]')
           throw new ActionError({
             code: 'INTERNAL_SERVER_ERROR',
-            message: 'Error al verificar el cupón',
+            message: 'Error al procesar el cupón',
           })
-        }
-
-        if (!existingCoupon) {
-          throw new ActionError({
-            code: 'BAD_REQUEST',
-            message: 'Este cupón no es válido',
-          })
-        }
-
-        // Si el cupón está usado y NO es reactivable, rechazar
-        if (existingCoupon.is_used && !existingCoupon.is_reactivable) {
-          throw new ActionError({
-            code: 'BAD_REQUEST',
-            message: 'Este cupón ya ha sido utilizado previamente',
-          })
-        }
-
-        let couponData
-
-        // Si el cupón es reactivable, crear un nuevo registro duplicado
-        if (existingCoupon.is_used && existingCoupon.is_reactivable) {
-          // Validar que el usuario que intenta reutilizar no sea el mismo que lo usó
-          if (existingCoupon.used_by === user.id) {
-            throw new ActionError({
-              code: 'BAD_REQUEST',
-              message: 'Ya has usado este cupón en tu cuenta anteriormente',
-            })
-          }
-
-          // Verificar que no exista ya un duplicado
-          const duplicateHash = `${existingCoupon.hash}_1`
-          const { data: existingDuplicate, error: duplicateCheckError } = await supabaseAdmin
-            .from('coupons')
-            .select('id')
-            .eq('hash', duplicateHash)
-            .maybeSingle()
-
-          if (duplicateCheckError) {
-            console.error('[COUPON_DUPLICATE_CHECK_ERROR]', {
-              ip,
-              couponId: existingCoupon.id,
-              error: duplicateCheckError,
-            })
-            throw new ActionError({
-              code: 'INTERNAL_SERVER_ERROR',
-              message: 'Error al procesar el cupón',
-            })
-          }
-
-          if (existingDuplicate) {
-            throw new ActionError({
-              code: 'BAD_REQUEST',
-              message: 'Este cupón ya ha sido reutilizado el máximo de veces permitidas',
-            })
-          }
-
-          // Se reserva el segundo uso quitando is_reactivable con el filtro is_reactivable = true:
-          // si dos usuarios lo canjean a la vez, solo una petición actualiza la fila
-          const { data: claimedCoupon, error: claimError } = await supabaseAdmin
-            .from('coupons')
-            .update({ is_reactivable: false })
-            .eq('id', existingCoupon.id)
-            .eq('is_reactivable', true)
-            .select('id')
-            .maybeSingle()
-
-          if (claimError) {
-            console.error('[COUPON_REACTIVABLE_UPDATE_ERROR]', {
-              ip,
-              couponId: existingCoupon.id,
-              error: claimError,
-            })
-            throw new ActionError({
-              code: 'INTERNAL_SERVER_ERROR',
-              message: 'Error al procesar el cupón',
-            })
-          }
-
-          if (!claimedCoupon) {
-            throw new ActionError({
-              code: 'BAD_REQUEST',
-              message: 'Este cupón ya ha sido reutilizado el máximo de veces permitidas',
-            })
-          }
-
-          const { data: newCoupon, error: insertError } = await supabaseAdmin
-            .from('coupons')
-            .insert({
-              hash: duplicateHash,
-              original_hash: existingCoupon.hash,
-              is_used: true,
-              used_at: new Date().toISOString(),
-              used_by: user.id,
-              used_ip: ip,
-              is_reactivable: false,
-            })
-            .select('id')
-            .single()
-
-          if (insertError || !newCoupon) {
-            console.error('[COUPON_DUPLICATE_ERROR]', {
-              ip,
-              couponId: existingCoupon.id,
-              error: insertError,
-            })
-
-            // 23505: el duplicado ya existe (hash es único), así que el cupón ya no se puede reusar
-            if (insertError?.code === '23505') {
-              throw new ActionError({
-                code: 'BAD_REQUEST',
-                message: 'Este cupón ya ha sido reutilizado el máximo de veces permitidas',
-              })
-            }
-
-            // Cualquier otro fallo: se le devuelve el segundo uso para que se pueda volver a intentar
-            await supabaseAdmin
-              .from('coupons')
-              .update({ is_reactivable: true })
-              .eq('id', existingCoupon.id)
-
-            throw new ActionError({
-              code: 'INTERNAL_SERVER_ERROR',
-              message: 'Error al procesar el cupón',
-            })
-          }
-
-          couponData = newCoupon
-        } else {
-          // Uso normal: actualizar el cupón existente
-          // El filtro is_used = false hace el canje atómico: si dos peticiones llegan a la vez,
-          // solo una actualiza la fila
-          const { data: updatedCoupon, error: updateError } = await supabaseAdmin
-          .from('coupons')
-          .update({
-            is_used: true,
-            used_at: new Date().toISOString(),
-            used_by: user.id,
-            used_ip: ip,
-          })
-          .eq('id', existingCoupon.id)
-          .eq('is_used', false)
-          .select('id')
-          .maybeSingle()
-
-          if (updateError) {
-            console.error('[COUPON_UPDATE_ERROR]', {
-              ip,
-              couponId: existingCoupon.id,
-              error: updateError,
-            })
-
-            throw new ActionError({
-              code: 'INTERNAL_SERVER_ERROR',
-              message: 'Error al verificar el cupón',
-            })
-          }
-
-          // Otra petición lo canjeó entre la comprobación y la actualización
-          if (!updatedCoupon) {
-            throw new ActionError({
-              code: 'BAD_REQUEST',
-              message: 'Este cupón ya ha sido utilizado previamente',
-            })
-          }
-
-          couponData = updatedCoupon
         }
 
         const totalCoupons = await countUserCoupons(user.id)
@@ -477,11 +307,7 @@ export const server = {
           throw error
         }
 
-        console.error('[COUPON_VALIDATION_ERROR]', {
-          ip,
-          userId: user.id,
-          error,
-        })
+        console.error('[COUPON_VALIDATION_ERROR]')
 
         throw new ActionError({
           code: 'INTERNAL_SERVER_ERROR',

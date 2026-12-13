@@ -37,14 +37,9 @@ async function completeAuth({
         data: { user },
       } = await supabase.auth.getUser()
 
-      // Campos sueltos: el objeto de error entero no se ve en los logs del Worker. Nunca el código
       console.error('[AUTH_CALLBACK_ERROR]', {
-        type: providerType,
-        code: error.code,
-        status: error.status,
-        name: error.name,
-        message: error.message,
-        alreadySignedIn: Boolean(user),
+        provider: providerType === 'otp' ? 'otp' : 'oauth',
+        expired: error.code === 'otp_expired',
       })
 
       if (user) return redirect(safePath)
@@ -62,12 +57,8 @@ async function completeAuth({
       // Las cookies se guardan automáticamente por el storage personalizado
       return redirect(safePath)
     }
-  } catch (error) {
-    console.error('[AUTH_CALLBACK_UNEXPECTED_ERROR]', {
-      type: providerType,
-      name: error instanceof Error ? error.name : typeof error,
-      message: error instanceof Error ? error.message : String(error),
-    })
+  } catch {
+    console.error('[AUTH_CALLBACK_UNEXPECTED_ERROR]')
     return redirect('/registro?error=auth_failed')
   }
 
@@ -98,13 +89,7 @@ export const GET: APIRoute = async ({ request, url, cookies, redirect }) => {
       return redirect('/registro?error=email_disabled')
     }
 
-    // Si ya tiene sesión activa en este navegador, evitamos el paso intermedio
-    const supabase = createClient({ request, cookies })
-    const { data } = await supabase.auth.getClaims()
-    if (data?.claims) {
-      return redirect(safePath)
-    }
-
+    // /auth/confirmar ya comprueba la sesión (incluida la revocación de administradores).
     const confirmUrl = new URL('/auth/confirmar', url)
     confirmUrl.searchParams.set('code', code)
     if (safePath !== '/dashboard') confirmUrl.searchParams.set('next', safePath)

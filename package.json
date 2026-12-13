@@ -25,6 +25,9 @@
     "three": "^0.187.0",
     "tippy.js": "6.3.7"
   },
+  "overrides": {
+    "css-what": "8.1.0"
+  },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^2.0.3",
     "@types/canvas-confetti": "1.9.0",

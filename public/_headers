@@ -9,6 +9,8 @@
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()
   Strict-Transport-Security: max-age=63072000
   Cross-Origin-Opener-Policy: same-origin
+  Reporting-Endpoints: csp="/api/csp-report"
+  Content-Security-Policy-Report-Only: script-src 'self' https://challenges.cloudflare.com https://unpkg.com/leaflet@1.9.4/dist/leaflet.js https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js https://unpkg.com/supercluster@8.0.1/dist/supercluster.min.js; script-src-attr 'none'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; report-uri /api/csp-report; report-to csp
   Content-Security-Policy: base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src-attr 'none'; upgrade-insecure-requests
 
 # Las URLs de workers.dev no deben indexarse (el dominio canónico es www.bigibai.com)

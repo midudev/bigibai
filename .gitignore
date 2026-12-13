@@ -44,3 +44,10 @@ pnpm-debug.log*
 # herramientas locales
 .playwright-mcp/
 .claude/settings.local.json
+
+# Base de datos privada y estado local de Supabase
+/supabase/.temp/
+/supabase/migrations/
+/supabase/tests/
+/supabase/*.sql
+/tests/security-db.sh

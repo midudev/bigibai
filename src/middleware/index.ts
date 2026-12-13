@@ -3,12 +3,12 @@ import type { APIContext } from 'astro'
 import type { JwtPayload } from '@supabase/supabase-js'
 import { createClient } from '@/supabase'
 import { createRequestUserCache } from '@/services/user-cache'
-import { isAdmin } from '@/utils/admin'
+import { checkAdminSession } from '@/utils/admin'
 import { CAMPAIGN } from '@/data/campaign'
 
 const protectedRoutes = ['/dashboard', '/admin']
 const redirectRoutes = ['/registro']
-const publicRoutes = ['/aviso-legal', '/bases-legales', '/politica-de-cookies', '/privacidad', '/api/auth/signin', '/api/auth/callback', '/api/auth/signout', '/video/reel-ibai.mp4']
+const publicRoutes = ['/aviso-legal', '/bases-legales', '/politica-de-cookies', '/privacidad', '/api/csp-report', '/api/auth/signin', '/api/auth/callback', '/api/auth/signout', '/video/reel-ibai.mp4']
 
 const UNLOCK_DOORS_PARAM = 'abrir'
 const UNLOCK_DOORS_COOKIE = 'puertas-abiertas'
@@ -27,9 +27,11 @@ const SECURITY_HEADERS = {
   'Permissions-Policy':
     'camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()',
   'Cross-Origin-Opener-Policy': 'same-origin',
-  // Sin restringir scripts ni estilos (Leaflet y Google Fonts vienen de CDNs externos; la CSP con
-  // hashes de Astro no es compatible con el ClientRouter). script-src-attr 'none' bloquea los
-  // manejadores inline (onerror=, onclick=...), el vector habitual de un XSS
+  // Mantener la política activa. Medir por separado la compatibilidad con el router,
+  // Turnstile y los scripts versionados de Map.astro antes de exigir script-src.
+  'Reporting-Endpoints': 'csp="/api/csp-report"',
+  'Content-Security-Policy-Report-Only':
+    "script-src 'self' https://challenges.cloudflare.com https://unpkg.com/leaflet@1.9.4/dist/leaflet.js https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js https://unpkg.com/supercluster@8.0.1/dist/supercluster.min.js; script-src-attr 'none'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; report-uri /api/csp-report; report-to csp",
   'Content-Security-Policy':
     "base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src-attr 'none'; upgrade-insecure-requests",
 }
@@ -154,6 +156,7 @@ const auth = defineMiddleware(async (context, next) => {
 
   context.locals.now = new Date()
   context.locals.unlockAllDoors = false
+  context.locals.adminVerified = false
 
   // Skip auth check para rutas que no lo necesitan
   if (shouldSkipAuth(pathname)) {
@@ -165,8 +168,7 @@ const auth = defineMiddleware(async (context, next) => {
     cookies: context.cookies,
   })
 
-  // Verifica la firma del JWT en local con la clave pública del proyecto (el JWKS queda en caché en
-  // el isolate). A cambio, una sesión revocada sigue valiendo hasta que caduca su JWT (1 hora)
+  // Las cuentas normales mantienen la verificación local del JWT con el JWKS en caché.
   const { data } = await supabase.auth.getClaims()
   let claims = data?.claims
 
@@ -175,12 +177,24 @@ const auth = defineMiddleware(async (context, next) => {
     claims = undefined
   }
 
+  if (claims) {
+    const session = await checkAdminSession(claims.sub, claims.session_id)
+    if (session === 'unavailable') {
+      return Response.json({ error: 'No se pudo verificar la sesión' }, {
+        status: 503,
+        headers: { 'Cache-Control': 'no-store' },
+      })
+    }
+    if (session === 'revoked') claims = undefined
+    context.locals.adminVerified = session === 'active'
+  }
+
   const user = claims
     ? { id: claims.sub, email: claims.email, user_metadata: claims.user_metadata ?? {} }
     : null
 
   // Solo los administradores pueden desbloquear todas las puertas con ?abrir
-  if (isAdmin(user?.id)) {
+  if (context.locals.adminVerified) {
     context.locals.unlockAllDoors = resolveUnlockAllDoors(context)
   }
 

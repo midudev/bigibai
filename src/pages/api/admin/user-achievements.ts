@@ -1,6 +1,5 @@
 import type { APIRoute } from 'astro'
 import { supabaseAdmin } from '@/supabase-admin'
-import { isAdmin } from '@/utils/admin'
 import { ACHIEVEMENTS } from '@/data/achievements'
 
 // GET: Obtener logros de un usuario
@@ -14,7 +13,7 @@ export const GET: APIRoute = async ({ request, locals }) => {
   }
 
   // Verificar que sea admin
-  if (!isAdmin(locals.user.id)) {
+  if (!locals.adminVerified) {
     return new Response(JSON.stringify({ error: 'No autorizado' }), {
       status: 403,
       headers: { 'Content-Type': 'application/json' },
@@ -41,7 +40,7 @@ export const GET: APIRoute = async ({ request, locals }) => {
       .maybeSingle()
 
     if (error) {
-      console.error('Error al obtener logros:', error)
+      console.error('Error al obtener logros')
       return new Response(JSON.stringify({ error: 'Error al obtener logros' }), {
         status: 500,
         headers: { 'Content-Type': 'application/json' },
@@ -65,8 +64,8 @@ export const GET: APIRoute = async ({ request, locals }) => {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
     })
-  } catch (error) {
-    console.error('Error al obtener logros:', error)
+  } catch {
+    console.error('Error al obtener logros')
     return new Response(JSON.stringify({ error: 'Error interno del servidor' }), {
       status: 500,
       headers: { 'Content-Type': 'application/json' },
@@ -85,7 +84,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
   }
 
   // Verificar que sea admin
-  if (!isAdmin(locals.user.id)) {
+  if (!locals.adminVerified) {
     return new Response(JSON.stringify({ error: 'No autorizado' }), {
       status: 403,
       headers: { 'Content-Type': 'application/json' },
@@ -93,10 +92,10 @@ export const POST: APIRoute = async ({ request, locals }) => {
   }
 
   try {
-    const body = await request.json()
-    const { userId, achievementId, action } = body
+    const body = await request.json<Record<string, unknown>>().catch(() => null)
+    const { userId, achievementId, action } = body ?? {}
 
-    if (!userId || !achievementId || !action) {
+    if (typeof userId !== 'string' || !userId || typeof achievementId !== 'string' || !achievementId || !action) {
       return new Response(
         JSON.stringify({ error: 'userId, achievementId y action son requeridos' }),
         {
@@ -128,7 +127,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       .maybeSingle()
 
     if (fetchError) {
-      console.error('Error al obtener logros:', fetchError)
+      console.error('Error al obtener logros')
       return new Response(JSON.stringify({ error: 'Error al obtener logros' }), {
         status: 500,
         headers: { 'Content-Type': 'application/json' },
@@ -150,13 +149,10 @@ export const POST: APIRoute = async ({ request, locals }) => {
     }
 
     // Actualizar en la base de datos
-    const { error: upsertError } = await supabaseAdmin.from('user_achievements').upsert({
-      user_id: userId,
-      achievements: currentAchievements,
-    })
+    const { error: upsertError } = await supabaseAdmin.saveAchievements(userId, currentAchievements)
 
     if (upsertError) {
-      console.error('Error al actualizar logros:', upsertError)
+      console.error('Error al actualizar logros')
       return new Response(JSON.stringify({ error: 'Error al actualizar logros' }), {
         status: 500,
         headers: { 'Content-Type': 'application/json' },
@@ -173,8 +169,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
         headers: { 'Content-Type': 'application/json' },
       }
     )
-  } catch (error) {
-    console.error('Error al actualizar logros:', error)
+  } catch {
+    console.error('Error al actualizar logros')
     return new Response(JSON.stringify({ error: 'Error interno del servidor' }), {
       status: 500,
       headers: { 'Content-Type': 'application/json' },

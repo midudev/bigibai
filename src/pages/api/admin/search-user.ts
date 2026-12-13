@@ -1,6 +1,5 @@
 import type { APIRoute } from 'astro'
 import { supabaseAdmin } from '@/supabase-admin'
-import { isAdmin } from '@/utils/admin'
 
 export const GET: APIRoute = async ({ request, locals }) => {
   // Verificar autenticación
@@ -12,7 +11,7 @@ export const GET: APIRoute = async ({ request, locals }) => {
   }
 
   // Verificar que sea admin
-  if (!isAdmin(locals.user.id)) {
+  if (!locals.adminVerified) {
     return new Response(JSON.stringify({ error: 'No autorizado' }), {
       status: 403,
       headers: { 'Content-Type': 'application/json' },
@@ -50,7 +49,7 @@ export const GET: APIRoute = async ({ request, locals }) => {
       )
 
       if (rpcError) {
-        console.error('Error al buscar usuario por email:', rpcError)
+        console.error('Error al buscar usuario por email')
         return new Response(JSON.stringify({ error: 'Error al buscar usuario' }), {
           status: 500,
           headers: { 'Content-Type': 'application/json' },
@@ -73,7 +72,7 @@ export const GET: APIRoute = async ({ request, locals }) => {
       { data: coupons, error: couponsError },
       { data: userAchievements, error: achievementsError }
     ] = await Promise.all([
-      supabaseAdmin.auth.admin.getUserById(userId),
+      supabaseAdmin.getUserById(userId),
       supabaseAdmin
         .from('coupons')
         .select('id, hash, used_at')
@@ -88,7 +87,7 @@ export const GET: APIRoute = async ({ request, locals }) => {
     ])
 
     if (userError || !userResponse.user) {
-      console.error('Error al obtener detalles del usuario:', userError)
+      console.error('Error al obtener detalles del usuario')
       return new Response(JSON.stringify({ error: 'Error al obtener detalles del usuario' }), {
         status: 500,
         headers: { 'Content-Type': 'application/json' },
@@ -98,11 +97,11 @@ export const GET: APIRoute = async ({ request, locals }) => {
     const user = userResponse.user
 
     if (couponsError) {
-      console.error('Error al obtener cupones:', couponsError)
+      console.error('Error al obtener cupones')
     }
 
     if (achievementsError) {
-      console.error('Error al obtener logros:', achievementsError)
+      console.error('Error al obtener logros')
     }
 
     // Preparar la respuesta con la información del usuario
@@ -132,8 +131,8 @@ export const GET: APIRoute = async ({ request, locals }) => {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
     })
-  } catch (error) {
-    console.error('Error al buscar usuario:', error)
+  } catch {
+    console.error('Error al buscar usuario')
     return new Response(JSON.stringify({ error: 'Error interno del servidor' }), {
       status: 500,
       headers: { 'Content-Type': 'application/json' },

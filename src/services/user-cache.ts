@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import type { AstroCookies } from 'astro'
-import { COUPON_HMAC_SECRET, ENCRYPTION_SECRET, SUPABASE_SECRET_KEY } from 'astro:env/server'
+import { COUPON_HMAC_SECRET, ENCRYPTION_SECRET } from 'astro:env/server'
 
 const COOKIE_NAME = 'bb_uc'
 const TTL_SECONDS = 60 * 10 // 10 minutos
@@ -24,18 +24,19 @@ export interface RequestUserCache {
   clear(): void
 }
 
-function getSigningSecret(): string {
-  return COUPON_HMAC_SECRET || ENCRYPTION_SECRET || SUPABASE_SECRET_KEY
-}
+// Desactivar la caché entre peticiones si no hay una clave de firma independiente.
+const signingSecret = COUPON_HMAC_SECRET || ENCRYPTION_SECRET
 
-function sign(payloadB64: string): string {
-  return createHmac('sha256', getSigningSecret())
+function sign(payloadB64: string): string | null {
+  if (!signingSecret || signingSecret.length < 32) return null
+  return createHmac('sha256', signingSecret)
     .update(SIGNATURE_CONTEXT + payloadB64)
     .digest('base64url')
 }
 
 function verifySignature(payloadB64: string, sig: string): boolean {
   const expected = sign(payloadB64)
+  if (!expected) return false
   const expectedBuf = Buffer.from(expected)
   const actualBuf = Buffer.from(sig)
   if (expectedBuf.length !== actualBuf.length) return false
@@ -80,7 +81,9 @@ function readUserCache(cookies: AstroCookies, userId: string): UserCachePayload 
 
 function writeUserCache(cookies: AstroCookies, payload: UserCachePayload): void {
   const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url')
-  const value = `${payloadB64}.${sign(payloadB64)}`
+  const signature = sign(payloadB64)
+  if (!signature) return
+  const value = `${payloadB64}.${signature}`
 
   try {
     cookies.set(COOKIE_NAME, value, {

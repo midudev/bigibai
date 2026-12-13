@@ -8,7 +8,6 @@ import Button from '@/components/Button.astro'
 import Countdown from '@/components/Countdown.astro'
 import { CAMPAIGN, NOTICES } from '@/data/campaign'
 import { canSeePrizes, getPrize } from '@/services/prizes'
-import { isAdmin } from '@/utils/admin'
 import { getCampaignPhase, getDayUnlockDate, isDayUnlocked, isExperienceEnabled } from '@/utils/campaign'
 
 const dayParam = Astro.params.dia ?? ''
@@ -20,7 +19,7 @@ if (!prize) {
 }
 
 const { now, user, unlockAllDoors } = Astro.locals
-const admin = isAdmin(user?.id)
+const admin = Astro.locals.adminVerified
 const open = admin || (isExperienceEnabled(now) && isDayUnlocked(day, now, unlockAllDoors))
 const allowed = open && (await canSeePrizes(Astro.locals))
 const phase = getCampaignPhase(now)

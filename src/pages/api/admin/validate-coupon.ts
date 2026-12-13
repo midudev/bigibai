@@ -1,6 +1,5 @@
 import type { APIRoute } from 'astro'
 import { supabaseAdmin } from '@/supabase-admin'
-import { isAdmin } from '@/utils/admin'
 import { hashCoupon } from '@/utils/crypto'
 import { normalizeCoupon } from '@/utils/coupon'
 
@@ -14,14 +13,14 @@ export const POST: APIRoute = async ({ request, locals }) => {
   }
 
   // Verificar que sea admin
-  if (!isAdmin(locals.user.id)) {
+  if (!locals.adminVerified) {
     return new Response(JSON.stringify({ error: 'No autorizado' }), {
       status: 403,
       headers: { 'Content-Type': 'application/json' },
     })
   }
 
-  const body = await request.json().catch(() => null)
+  const body = await request.json<{ coupon?: unknown }>().catch(() => null)
   const couponCode = typeof body?.coupon === 'string' ? normalizeCoupon(body.coupon) : ''
 
   if (!couponCode) {
@@ -74,7 +73,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       .maybeSingle()
 
     // Si el cupón ha sido usado, obtener información del usuario
-    const { data: user } = await supabaseAdmin.auth.admin.getUserById(
+    const { data: user } = await supabaseAdmin.getUserById(
       coupon.used_by
     )
 
@@ -91,7 +90,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
     if (duplicateCoupon) {
       // si el cupon ha sido usado por el duplicado, entonces recuperamos ese usuario también
-      const { data: duplicateUser } = await supabaseAdmin.auth.admin.getUserById(
+      const { data: duplicateUser } = await supabaseAdmin.getUserById(
         duplicateCoupon.used_by
       )
 
@@ -131,8 +130,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
         headers: { 'Content-Type': 'application/json' },
       }
     )
-  } catch (error) {
-    console.error('Error al validar cupón:', error)
+  } catch {
+    console.error('Error al validar cupón')
     return new Response(JSON.stringify({ error: 'Error interno del servidor' }), {
       status: 500,
       headers: { 'Content-Type': 'application/json' },
