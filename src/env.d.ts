@@ -26,6 +26,7 @@ declare global {
       // Sacado de los claims del JWT (getClaims), no es el usuario completo de Supabase Auth
       // La sesión y el ID de administrador se validan en cada petición.
       adminVerified: boolean
+      sessionId?: string
       user: null | Pick<User, 'id' | 'email' | 'user_metadata'>
       // Caché firmada en cookie (cupones y logros del usuario) para ahorrar lecturas a Supabase
       userCache?: RequestUserCache

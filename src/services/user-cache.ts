@@ -1,10 +1,9 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import type { AstroCookies } from 'astro'
-import { COUPON_HMAC_SECRET, ENCRYPTION_SECRET } from 'astro:env/server'
+import { ENCRYPTION_SECRET } from 'astro:env/server'
 
 const COOKIE_NAME = 'bb_uc'
 const TTL_SECONDS = 60 * 10 // 10 minutos
-const SIGNATURE_CONTEXT = 'user-cache:v1:'
 
 export type UserAchievementsMap = Record<string, { created_at: string }>
 
@@ -24,13 +23,15 @@ export interface RequestUserCache {
   clear(): void
 }
 
-// Desactivar la caché entre peticiones si no hay una clave de firma independiente.
-const signingSecret = COUPON_HMAC_SECRET || ENCRYPTION_SECRET
+// Derivar una clave exclusiva para esta cookie sin usar la clave de los cupones.
+const signingSecret = ENCRYPTION_SECRET && ENCRYPTION_SECRET.length >= 32
+  ? createHmac('sha256', ENCRYPTION_SECRET).update('bigibai:user-cache:v2').digest()
+  : null
 
 function sign(payloadB64: string): string | null {
-  if (!signingSecret || signingSecret.length < 32) return null
+  if (!signingSecret) return null
   return createHmac('sha256', signingSecret)
-    .update(SIGNATURE_CONTEXT + payloadB64)
+    .update(payloadB64)
     .digest('base64url')
 }
 

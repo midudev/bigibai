@@ -218,9 +218,7 @@ if (user) return Astro.redirect('/dashboard')
     const form = document.querySelector<HTMLFormElement>('#magic-link-form')
     if (!form || form.dataset.ready) return
     form.dataset.ready = 'true'
-    // Supabase Auth valida el token (Bot and Abuse Protection): así tampoco se pueden pedir
-    // enlaces directamente a su API saltándose la web
-    const captcha = createCaptcha(form.querySelector<HTMLElement>('#turnstile-widget')!)
+    const captcha = createCaptcha(form.querySelector<HTMLElement>('#turnstile-widget')!, 'magic_link')
     const emailInput = form.querySelector<HTMLInputElement>('#email')
     const button = form.querySelector<HTMLButtonElement>('#magic-link-btn')!
     const text = form.querySelector<HTMLElement>('#magic-link-text')!

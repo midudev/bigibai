@@ -1,7 +1,7 @@
 import type { APIRoute } from 'astro'
 import { supabaseAdmin } from '@/supabase-admin'
 
-export const GET: APIRoute = async ({ request, locals }) => {
+export const POST: APIRoute = async ({ request, locals }) => {
   // Verificar autenticación
   if (!locals.user) {
     return new Response(JSON.stringify({ error: 'No autenticado' }), {
@@ -18,15 +18,12 @@ export const GET: APIRoute = async ({ request, locals }) => {
     })
   }
 
-  // Obtener el parámetro de búsqueda (email o ID)
-  const url = new URL(request.url)
-  const query = url.searchParams.get('query')
+  // Mantener emails e identificadores fuera de la URL y los registros de acceso.
+  const body = await request.json<{ query?: unknown }>().catch(() => null)
+  const query = typeof body?.query === 'string' ? body.query.trim() : ''
 
-  if (!query) {
-    return new Response(JSON.stringify({ error: 'Email o ID no proporcionado' }), {
-      status: 400,
-      headers: { 'Content-Type': 'application/json' },
-    })
+  if (!query || query.length > 255) {
+    return Response.json({ error: 'Email o ID no válido' }, { status: 400 })
   }
 
   try {
@@ -66,24 +63,18 @@ export const GET: APIRoute = async ({ request, locals }) => {
       })
     }
 
-    // Obtener los detalles completos del usuario, cupones y logros en paralelo
+    // Obtener los detalles completos del usuario y sus cupones en paralelo
     const [
       { data: userResponse, error: userError },
       { data: coupons, error: couponsError },
-      { data: userAchievements, error: achievementsError }
     ] = await Promise.all([
       supabaseAdmin.getUserById(userId),
       supabaseAdmin
         .from('coupons')
-        .select('id, hash, used_at')
+        .select('id, used_at')
         .eq('used_by', userId)
         .eq('is_used', true)
         .order('used_at', { ascending: false }),
-      supabaseAdmin
-        .from('user_achievements')
-        .select('achievements')
-        .eq('user_id', userId)
-        .maybeSingle()
     ])
 
     if (userError || !userResponse.user) {
@@ -98,10 +89,7 @@ export const GET: APIRoute = async ({ request, locals }) => {
 
     if (couponsError) {
       console.error('Error al obtener cupones')
-    }
-
-    if (achievementsError) {
-      console.error('Error al obtener logros')
+      return Response.json({ error: 'Error al consultar los cupones' }, { status: 500 })
     }
 
     // Preparar la respuesta con la información del usuario
@@ -123,8 +111,7 @@ export const GET: APIRoute = async ({ request, locals }) => {
       created_at: user.created_at,
       email_confirmed_at: user.email_confirmed_at,
       last_sign_in_at: user.last_sign_in_at,
-      coupons: coupons || [],
-      achievements: userAchievements?.achievements || {},
+      coupons: (coupons ?? []).map(({ id, used_at }) => ({ id, used_at })),
     }
 
     return new Response(JSON.stringify(userData), {

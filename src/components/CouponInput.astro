@@ -112,7 +112,10 @@ const { registrationClosesAt } = CAMPAIGN
     const couponForm = document.getElementById('coupon-form') as HTMLFormElement | null
     if (!couponForm || couponForm.dataset.ready) return
     couponForm.dataset.ready = 'true'
-    const captcha = createCaptcha(couponForm.querySelector<HTMLElement>('#coupon-turnstile-widget')!)
+    const captcha = createCaptcha(
+      couponForm.querySelector<HTMLElement>('#coupon-turnstile-widget')!,
+      'redeem_coupon'
+    )
     const couponInputs = document.querySelectorAll('.coupon-input') as NodeListOf<HTMLInputElement>
     const hiddenInput = document.getElementById('coupon-value') as HTMLInputElement
     const headerParticipationCount = document.getElementById(

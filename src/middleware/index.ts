@@ -17,6 +17,7 @@ const UNLOCK_OFF_VALUES = new Set(['0', 'false', 'off'])
 // www.bigibai.com (de `site` en astro.config.mjs). El dominio raíz redirige aquí
 const CANONICAL_HOST = new URL(import.meta.env.SITE).hostname
 const APEX_HOST = CANONICAL_HOST.replace(/^www\./, '')
+const SENSITIVE_PATH = /^\/(?:admin|dashboard|api\/(?:admin|auth)|auth\/confirmar|_actions)(?:\/|$)/
 
 // Los estáticos reciben las mismas cabeceras desde public/_headers
 const SECURITY_HEADERS = {
@@ -84,7 +85,10 @@ function setSecurityHeaders(response: Response, url: URL) {
   if (url.hostname !== CANONICAL_HOST) response.headers.set('X-Robots-Tag', 'noindex')
 
   // El HTML depende de la sesión: que ninguna caché compartida lo guarde
-  if (!response.headers.has('Cache-Control')) {
+  if (SENSITIVE_PATH.test(url.pathname)) {
+    response.headers.set('Cache-Control', 'private, no-store')
+    response.headers.set('Referrer-Policy', 'no-referrer')
+  } else if (!response.headers.has('Cache-Control')) {
     response.headers.set('Cache-Control', 'private, no-cache')
   }
 }
@@ -138,15 +142,16 @@ const blockFormActions = defineMiddleware((context, next) => {
 })
 
 const securityHeaders = defineMiddleware(async (context, next) => {
+  const url = context.url
   const response = await next()
 
   try {
-    setSecurityHeaders(response, context.url)
+    setSecurityHeaders(response, url)
     return response
   } catch {
     // Algunas respuestas (p. ej. Response.redirect) tienen las cabeceras inmutables
     const copy = new Response(response.body, response)
-    setSecurityHeaders(copy, context.url)
+    setSecurityHeaders(copy, url)
     return copy
   }
 })
@@ -210,6 +215,7 @@ const auth = defineMiddleware(async (context, next) => {
   }
 
   context.locals.user = user
+  context.locals.sessionId = claims?.session_id
   if (user) {
     context.locals.userCache = createRequestUserCache(context.cookies, user.id)
   }

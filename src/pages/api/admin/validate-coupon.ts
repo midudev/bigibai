@@ -32,17 +32,17 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
   try {
     const couponHash = hashCoupon(couponCode)
-    
-    // Buscar el cupón por hash exacto o como duplicado
-    // Primero intentamos con el hash exacto
-    let { data: coupon, error: couponError } = await supabaseAdmin
+    const { data: coupon, error: couponError } = await supabaseAdmin
       .from('coupons')
-      .select('id, hash, is_used, used_at, used_by, used_ip, is_reactivable')
+      .select('id, is_used, used_at, used_by, is_reactivable')
       .eq('hash', couponHash)
       .maybeSingle()
 
-    // Si el cupón no existe, devolver error
-    if (couponError || !coupon) {
+    if (couponError) {
+      return Response.json({ error: 'Error al consultar el cupón' }, { status: 500 })
+    }
+
+    if (!coupon) {
       return new Response(JSON.stringify({ error: 'Cupón no encontrado' }), {
         status: 404,
         headers: { 'Content-Type': 'application/json' },
@@ -54,7 +54,6 @@ export const POST: APIRoute = async ({ request, locals }) => {
       return new Response(
         JSON.stringify({
           id: coupon.id,
-          hash: coupon.hash,
           is_used: false,
         }),
         {
@@ -68,9 +67,13 @@ export const POST: APIRoute = async ({ request, locals }) => {
     const duplicateHash = `${couponHash}_1`
     const { data: duplicateCoupon, error: duplicateError } = await supabaseAdmin
       .from('coupons')
-      .select('id, hash, is_used, used_at, used_by, used_ip')
+      .select('id, is_used, used_at, used_by')
       .eq('hash', duplicateHash)
       .maybeSingle()
+
+    if (duplicateError) {
+      return Response.json({ error: 'Error al consultar el segundo uso' }, { status: 500 })
+    }
 
     // Si el cupón ha sido usado, obtener información del usuario
     const { data: user } = await supabaseAdmin.getUserById(
@@ -107,21 +110,17 @@ export const POST: APIRoute = async ({ request, locals }) => {
     return new Response(
       JSON.stringify({
         id: coupon.id,
-        hash: coupon.hash,
         is_used: true,
         used_at: coupon.used_at,
         used_by: coupon.used_by,
-        used_ip: coupon.used_ip,
         is_reactivable: coupon.is_reactivable || false,
         is_duplicate: !!duplicateCoupon,
         ...userData,
         duplicate_usage: {
           id: duplicateCoupon?.id || null,
-          hash: duplicateCoupon?.hash || null,
           is_used: duplicateCoupon?.is_used || false,
           used_at: duplicateCoupon?.used_at || null,
           used_by: duplicateCoupon?.used_by || null,
-          used_ip: duplicateCoupon?.used_ip || null,
           ...duplicateUserData,
         }
       }),

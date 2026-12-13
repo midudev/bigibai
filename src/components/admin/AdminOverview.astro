@@ -138,21 +138,6 @@ const { userName, uniqueUsersCount, totalCouponsUsed, averageCouponsPerUser, cla
                         <span class="font-semibold">Usado el:</span>
                         <span id="coupon-original-date" class="text-sm"></span>
                       </div>
-                      <div id="coupon-original-ip-row" class="hidden">
-                        <div class="admin-data-row border-b border-border-subtle pb-2">
-                          <span class="font-semibold">IP:</span>
-                          <span id="coupon-original-ip" class="font-mono text-sm"></span>
-                        </div>
-                      </div>
-                      <div id="coupon-original-location-row" class="hidden">
-                        <div class="admin-data-row pb-2">
-                          <span class="font-semibold">Ubicación:</span>
-                          <div class="flex flex-col items-end">
-                            <span id="coupon-original-location" class="text-sm"></span>
-                            <span class="text-xs text-muted italic">(aproximada)</span>
-                          </div>
-                        </div>
-                      </div>
                     </div>
                   </div>
 
@@ -216,23 +201,6 @@ const { userName, uniqueUsersCount, totalCouponsUsed, averageCouponsPerUser, cla
                   <div class="admin-data-row border-b border-border-subtle pb-2">
                     <span class="font-semibold">Usado el:</span>
                     <span id="coupon-used-date" class="text-sm"></span>
-                  </div>
-
-                  <div id="coupon-used-ip-row" class="hidden">
-                    <div class="admin-data-row border-b border-border-subtle pb-2">
-                      <span class="font-semibold">IP:</span>
-                      <span id="coupon-used-ip" class="font-mono text-sm"></span>
-                    </div>
-                  </div>
-
-                  <div id="coupon-used-location-row" class="hidden">
-                    <div class="admin-data-row pb-2">
-                      <span class="font-semibold">Ubicación:</span>
-                      <div class="flex flex-col items-end">
-                        <span id="coupon-used-location" class="text-sm"></span>
-                        <span class="text-xs text-muted italic">(aproximada)</span>
-                      </div>
-                    </div>
                   </div>
 
                   <!-- Acciones del cupón -->
@@ -407,10 +375,6 @@ const { userName, uniqueUsersCount, totalCouponsUsed, averageCouponsPerUser, cla
     const couponUsedNameRow = $('#coupon-used-name-row') as HTMLDivElement
     const couponUsedName = $('#coupon-used-name') as HTMLSpanElement
     const couponUsedDate = $('#coupon-used-date') as HTMLSpanElement
-    const couponUsedIpRow = $('#coupon-used-ip-row') as HTMLDivElement
-    const couponUsedIp = $('#coupon-used-ip') as HTMLSpanElement
-    const couponUsedLocationRow = $('#coupon-used-location-row') as HTMLDivElement
-    const couponUsedLocation = $('#coupon-used-location') as HTMLSpanElement
     const couponReactivableBadge = $('#coupon-reactivable-badge') as HTMLSpanElement
     const couponIsDuplicateRow = $('#coupon-is-duplicate-row') as HTMLDivElement
     const couponSecondUsage = $('#coupon-second-usage') as HTMLDivElement
@@ -422,10 +386,6 @@ const { userName, uniqueUsersCount, totalCouponsUsed, averageCouponsPerUser, cla
     const couponOriginalName = $('#coupon-original-name') as HTMLSpanElement
     const couponOriginalNameRow = $('#coupon-original-name-row') as HTMLDivElement
     const couponOriginalDate = $('#coupon-original-date') as HTMLSpanElement
-    const couponOriginalIp = $('#coupon-original-ip') as HTMLSpanElement
-    const couponOriginalIpRow = $('#coupon-original-ip-row') as HTMLDivElement
-    const couponOriginalLocation = $('#coupon-original-location') as HTMLSpanElement
-    const couponOriginalLocationRow = $('#coupon-original-location-row') as HTMLDivElement
     const couponOriginalReactivableBadge = $(
       '#coupon-original-reactivable-badge'
     ) as HTMLSpanElement
@@ -447,32 +407,10 @@ const { userName, uniqueUsersCount, totalCouponsUsed, averageCouponsPerUser, cla
       couponError.classList.add('hidden')
       couponUnused.classList.add('hidden')
       couponUsed.classList.add('hidden')
-      couponUsedIpRow.classList.add('hidden')
-      couponUsedLocationRow.classList.add('hidden')
       couponActions.classList.add('hidden')
       couponDuplicateActions.classList.add('hidden')
       currentCouponId = null
       currentDuplicateCouponId = null
-    }
-
-    // Función para obtener la ubicación de una IP
-    async function getIpLocation(ip: string): Promise<string | null> {
-      try {
-        const response = await fetch(`https://free.freeipapi.com/api/json/${ip}`)
-        if (!response.ok) return null
-
-        const data = await response.json()
-        const locationParts: string[] = []
-
-        if (data.cityName) locationParts.push(data.cityName)
-        if (data.regionName) locationParts.push(data.regionName)
-        if (data.countryName) locationParts.push(data.countryName)
-
-        return locationParts.length > 0 ? locationParts.join(', ') : null
-      } catch (error) {
-        console.error('Error obteniendo ubicación de IP:', error)
-        return null
-      }
     }
 
     form?.addEventListener('submit', async (e) => {
@@ -536,32 +474,10 @@ const { userName, uniqueUsersCount, totalCouponsUsed, averageCouponsPerUser, cla
             couponUsedNameRow.classList.add('hidden')
           }
 
-          if (data.used_ip) {
-            couponUsedIp.textContent = String(data.used_ip)
-            couponUsedIpRow.classList.remove('hidden')
-
-            // Obtener y mostrar la ubicación de la IP
-            couponUsedLocation.textContent = 'Cargando...'
-            couponUsedLocationRow.classList.remove('hidden')
-
-            const location = await getIpLocation(data.used_ip)
-            if (location) {
-              couponUsedLocation.textContent = location
-            } else {
-              couponUsedLocationRow.classList.add('hidden')
-            }
-          } else {
-            couponUsedIpRow.classList.add('hidden')
-            couponUsedLocationRow.classList.add('hidden')
-          }
-
           // Mostrar si es un duplicado (tiene un segundo uso)
           if (data.is_duplicate && data.duplicate_usage) {
             couponIsDuplicateRow.classList.remove('hidden')
             couponSecondUsage.classList.remove('hidden')
-
-            // Los datos en el nivel superior son del PRIMER uso (original)
-            // Ya se mostraron arriba en las líneas 578-624
 
             // Ahora mostramos información del PRIMER uso en la sección de "primer uso"
             couponOriginalId.textContent = String(data.id || '')
@@ -582,26 +498,6 @@ const { userName, uniqueUsersCount, totalCouponsUsed, averageCouponsPerUser, cla
               couponOriginalNameRow.classList.remove('hidden')
             } else {
               couponOriginalNameRow.classList.add('hidden')
-            }
-
-            // IP del primer uso
-            if (data.used_ip) {
-              couponOriginalIp.textContent = String(data.used_ip)
-              couponOriginalIpRow.classList.remove('hidden')
-
-              // Obtener y mostrar la ubicación de la IP original
-              couponOriginalLocation.textContent = 'Cargando...'
-              couponOriginalLocationRow.classList.remove('hidden')
-
-              const originalLocation = await getIpLocation(data.used_ip)
-              if (originalLocation) {
-                couponOriginalLocation.textContent = originalLocation
-              } else {
-                couponOriginalLocationRow.classList.add('hidden')
-              }
-            } else {
-              couponOriginalIpRow.classList.add('hidden')
-              couponOriginalLocationRow.classList.add('hidden')
             }
 
             // Estado del cupón original (ya no es reactivable después de ser reusado)
@@ -640,26 +536,6 @@ const { userName, uniqueUsersCount, totalCouponsUsed, averageCouponsPerUser, cla
               couponUsedNameRow.classList.remove('hidden')
             } else {
               couponUsedNameRow.classList.add('hidden')
-            }
-
-            // IP del segundo uso
-            if (duplicateUsage.used_ip) {
-              couponUsedIp.textContent = String(duplicateUsage.used_ip)
-              couponUsedIpRow.classList.remove('hidden')
-
-              // Obtener y mostrar la ubicación de la IP del segundo uso
-              couponUsedLocation.textContent = 'Cargando...'
-              couponUsedLocationRow.classList.remove('hidden')
-
-              const duplicateLocation = await getIpLocation(duplicateUsage.used_ip)
-              if (duplicateLocation) {
-                couponUsedLocation.textContent = duplicateLocation
-              } else {
-                couponUsedLocationRow.classList.add('hidden')
-              }
-            } else {
-              couponUsedIpRow.classList.add('hidden')
-              couponUsedLocationRow.classList.add('hidden')
             }
           } else {
             couponIsDuplicateRow.classList.add('hidden')
@@ -844,7 +720,11 @@ const { userName, uniqueUsersCount, totalCouponsUsed, averageCouponsPerUser, cla
       userLoading.classList.remove('hidden')
 
       try {
-        const response = await fetch(`/api/admin/search-user?query=${encodeURIComponent(query)}`)
+        const response = await fetch('/api/admin/search-user', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query }),
+        })
         const data = await response.json()
 
         hideAllUserStates()

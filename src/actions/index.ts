@@ -6,6 +6,7 @@ import { z } from 'astro:schema'
 import { supabaseAdmin } from '@/supabase-admin'
 import { createClient } from '@/supabase'
 import { hashCoupon } from '@/utils/crypto'
+import { checkActiveSession } from '@/utils/admin'
 import { isValidCouponFormat, normalizeCoupon } from '@/utils/coupon'
 import { emailSchema } from '@/validations/email'
 import { grantAchievement } from '@/utils/achievements'
@@ -119,7 +120,7 @@ export const server = {
       // cada minuto, sin resolver el desafío
       if (!(await checkRateLimit('magicLinkIp', rateLimitIp))) throw rateLimited('ip')
 
-      if (!(await verifyTurnstile(captchaToken, ip))) {
+      if (!(await verifyTurnstile(captchaToken, ip, 'magic_link'))) {
         throw new ActionError({
           code: 'FORBIDDEN',
           message:
@@ -246,12 +247,29 @@ export const server = {
         })
       }
 
-      if (!(await verifyTurnstile(captchaToken, ip))) {
+      if (!(await verifyTurnstile(captchaToken, ip, 'redeem_coupon'))) {
         throw new ActionError({
           code: 'FORBIDDEN',
           message:
             'No hemos podido comprobar que no eres un robot. Recarga la página e inténtalo de nuevo.',
         })
+      }
+
+      // El middleware ya ha comprobado la sesión de los administradores en esta petición.
+      if (!ctx.locals.adminVerified) {
+        const session = await checkActiveSession(user.id, ctx.locals.sessionId)
+        if (session === 'unavailable') {
+          throw new ActionError({
+            code: 'SERVICE_UNAVAILABLE',
+            message: 'No se pudo verificar tu sesión. Inténtalo de nuevo más tarde.',
+          })
+        }
+        if (session !== 'active') {
+          throw new ActionError({
+            code: 'UNAUTHORIZED',
+            message: 'Tu sesión ha caducado. Vuelve a iniciar sesión para validar el cupón.',
+          })
+        }
       }
 
       try {

@@ -1,4 +1,5 @@
-// Cloudflare Turnstile (widget "bigibai-enlace-magico") para lo que acaba en Supabase Auth.
+export type TurnstileAction = 'magic_link' | 'redeem_coupon'
+
 // En local, la clave de pruebas de Cloudflare, que siempre pasa (el widget solo admite bigibai.com)
 const SITE_KEY = import.meta.env.DEV ? '1x00000000000000000000AA' : '0x4AAAAAAFfApFbO4m6cfFt6'
 const SCRIPT_URL = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
@@ -41,7 +42,7 @@ function loadTurnstile(): Promise<Turnstile> {
 /**
  * Pinta el widget en `container` (solo se ve si Turnstile necesita que el usuario interactúe)
  */
-export function createCaptcha(container: HTMLElement) {
+export function createCaptcha(container: HTMLElement, action: TurnstileAction) {
   let token: string | null = null
   let waiting: ((value: string) => void)[] = []
 
@@ -57,6 +58,7 @@ export function createCaptcha(container: HTMLElement) {
       turnstile,
       id: turnstile.render(container, {
         sitekey: SITE_KEY,
+        action,
         appearance: 'interaction-only',
         callback: (value: string) => setToken(value),
         'expired-callback': () => setToken(null),

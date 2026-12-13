@@ -1,18 +1,46 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test'
+import { createHmac } from 'node:crypto'
+import { z } from 'zod'
 import { createAuthFetch } from '../src/services/auth-fetch'
 
 const limit = mock(async () => true)
-mock.module('../src/services/ratelimit', () => ({ checkRateLimit: limit }))
+mock.module('../src/services/ratelimit', () => ({ checkRateLimit: limit, RATE_LIMIT_MESSAGE: 'limit' }))
 const { POST: report } = await import('../src/pages/api/csp-report')
 const rpc = mock()
-mock.module('astro:env/server', () => ({ ADMIN_USERS_IDS: 'admin' }))
-mock.module('../src/supabase-admin', () => ({ supabaseAdmin: { rpc } }))
+const from = mock()
+const getUserById = mock()
+const couponKey = 'c'.repeat(32)
+mock.module('astro:env/server', () => ({
+  ADMIN_USERS_IDS: 'admin', TURNSTILE_SECRET_KEY: 'test',
+  COUPON_HMAC_SECRET: couponKey, ENCRYPTION_SECRET: 'e'.repeat(32),
+  SALT_KEY: 'test', EXPERIENCE_ENABLED: true,
+}))
+mock.module('../src/supabase-admin', () => ({ supabaseAdmin: { rpc, from, getUserById } }))
+mock.module('../src/supabase', () => ({ createClient: mock() }))
+mock.module('astro:schema', () => ({ z }))
+mock.module('astro:actions', () => ({
+  defineAction: config => config,
+  ActionError: class extends Error {
+    constructor({ code, message }) {
+      super(message)
+      this.code = code
+    }
+  },
+}))
 const { checkAdminSession } = await import('../src/utils/admin')
 const { manageCoupon } = await import('../src/services/admin-coupons')
+const { verifyTurnstile } = await import('../src/services/turnstile')
+const { createRequestUserCache } = await import('../src/services/user-cache')
+const { server } = await import('../src/actions/index')
+const { POST: searchUser } = await import('../src/pages/api/admin/search-user')
+const { POST: validateCoupon } = await import('../src/pages/api/admin/validate-coupon')
+const achievements = await import('../src/pages/api/admin/user-achievements')
 
 afterEach(() => {
   mock.restore()
   rpc.mockReset()
+  from.mockReset()
+  getUserById.mockReset()
 })
 
 test('la sesión administrativa se vuelve a verificar y falla de forma cerrada', async () => {
@@ -112,5 +140,118 @@ test('la política de scripts es la misma en SSR y estáticos y cubre los script
   expect(policy).not.toContain("'unsafe-eval'")
   for (const [url] of map.matchAll(/https:\/\/unpkg\.com\/[^'"]+\.js/g)) {
     expect(policy).toContain(url)
+  }
+})
+
+const challenge = { success: true, hostname: 'www.bigibai.com', action: 'redeem_coupon' }
+
+test('Turnstile exige una respuesta válida para el dominio y la operación esperados', async () => {
+  const transport = spyOn(globalThis, 'fetch')
+  const verify = (payload, action = 'redeem_coupon', status = 200) => {
+    transport.mockResolvedValueOnce(Response.json(payload, { status }))
+    return verifyTurnstile('token', 'unknown', action)
+  }
+  expect(await verify(challenge)).toBeTrue()
+  expect(await verify({ ...challenge, hostname: 'bigibai.com', action: 'magic_link' }, 'magic_link')).toBeTrue()
+  expect(await verify(challenge, 'magic_link')).toBeFalse()
+  expect(await verify({ ...challenge, hostname: 'other.example' })).toBeFalse()
+  expect(await verify({ ...challenge, action: undefined })).toBeFalse()
+  expect(await verify({ ...challenge, success: false })).toBeFalse()
+  expect(await verify(challenge, 'redeem_coupon', 503)).toBeFalse()
+})
+
+test('el canje exige una sesión vigente del titular antes de escribir', async () => {
+  spyOn(console, 'error').mockImplementation(() => {})
+  const transport = spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json(challenge))
+  const redeem = sessionId => server.validateCoupon.handler(
+    { coupon: 'ABCD-EFGH-1234', captchaToken: 'token' },
+    {
+      request: new Request('https://example.test'),
+      locals: { user: { id: 'user' }, sessionId, now: new Date('2026-12-01T12:00Z') },
+    }
+  )
+  transport.mockResolvedValueOnce(Response.json({ ...challenge, action: 'magic_link' }))
+  await expect(redeem('s')).rejects.toMatchObject({ code: 'FORBIDDEN' })
+  await expect(redeem(undefined)).rejects.toMatchObject({ code: 'UNAUTHORIZED' })
+  expect(rpc).not.toHaveBeenCalled()
+
+  rpc.mockResolvedValueOnce({ data: false }).mockResolvedValueOnce({ error: 'unavailable' })
+  await expect(redeem('s')).rejects.toMatchObject({ code: 'UNAUTHORIZED' })
+  await expect(redeem('s')).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' })
+  expect(rpc.mock.calls).toEqual(Array(2).fill([
+    'admin_session_active', { p_user_id: 'user', p_session_id: 's' },
+  ]))
+
+  rpc.mockResolvedValueOnce({ data: true }).mockResolvedValueOnce({ data: 'ok' })
+  const count = { select: () => count, eq: () => count, count: 3 }
+  from.mockReturnValueOnce(count)
+  expect(await redeem('s')).toMatchObject({ success: true, totalCoupons: 3 })
+  expect(rpc.mock.calls.slice(2).map(([name]) => name)).toEqual(['admin_session_active', 'redeem_coupon'])
+})
+
+test('las consultas y los cambios de logros del panel requieren una sesión administrativa', async () => {
+  for (const handler of [searchUser, validateCoupon, achievements.GET, achievements.POST]) {
+    expect((await handler({ locals: {} })).status).toBe(401)
+    const locals = { user: { id: 'admin' }, adminVerified: false }
+    expect((await handler({ locals })).status).toBe(403)
+  }
+  expect(rpc).not.toHaveBeenCalled()
+  expect(from).not.toHaveBeenCalled()
+  expect(getUserById).not.toHaveBeenCalled()
+})
+
+test('el panel omite los hashes y las IP incluso al consultar el segundo uso', async () => {
+  const adminRequest = body => ({
+    locals: { user: { id: 'admin' }, adminVerified: true },
+    request: new Request('https://example.test', { method: 'POST', body: JSON.stringify(body) }),
+  })
+  const row = { id: 1, hash: 'private', used_ip: 'private', used_at: 'date', is_used: true, used_by: 'user' }
+  const maybeSingle = mock()
+    .mockResolvedValueOnce({ data: row })
+    .mockResolvedValueOnce({ data: { ...row, id: 2 } })
+    .mockResolvedValueOnce({ data: { ...row, is_used: false } })
+  const query = {
+    select: mock(() => query), eq: () => query, maybeSingle,
+    order: async () => ({ data: [row] }),
+  }
+  from.mockReturnValue(query)
+  getUserById.mockResolvedValue({ data: { user: { id: 'user' } } })
+  const lookup = () => validateCoupon(adminRequest({ coupon: 'ABCD-EFGH-1234' }))
+  const used = await (await lookup()).json()
+  expect(used.duplicate_usage.id).toBe(2)
+  expect(JSON.stringify(used)).not.toContain('private')
+  expect(await (await lookup()).json()).toEqual({ id: 1, is_used: false })
+  maybeSingle.mockResolvedValueOnce({ data: row }).mockResolvedValueOnce({ error: 'unavailable' })
+  expect((await lookup()).status).toBe(500)
+
+  rpc.mockResolvedValueOnce({ data: 'user' })
+  const result = await searchUser(adminRequest({ query: 'person@example.test' }))
+  expect((await result.json()).coupons).toEqual([{ id: 1, used_at: 'date' }])
+  expect((await searchUser(adminRequest({ query: {} }))).status).toBe(400)
+  for (const [columns] of query.select.mock.calls) expect(columns).not.toMatch(/hash|used_ip/)
+})
+
+test('la caché solo acepta la firma de la cookie y el usuario correspondiente', () => {
+  let value
+  const cookies = {
+    get: () => ({ value }),
+    set: (_, next) => { value = next },
+  }
+  const cache = (id = 'user') => createRequestUserCache(cookies, id)
+  cache().setCouponCount(3)
+  expect(cache().getCouponCount()).toBe(3)
+  expect(cache('other').getCouponCount()).toBeUndefined()
+  const [payload] = value.split('.')
+  const oldSignature = createHmac('sha256', couponKey).update('user-cache:v1:' + payload).digest('base64url')
+  value = payload + '.' + oldSignature
+  expect(cache().getCouponCount()).toBeUndefined()
+})
+
+test('los dos enlaces de acceso de cada plantilla excluyen el seguimiento de clics', async () => {
+  for (const name of ['confirm-signup', 'magic-link']) {
+    const html = await Bun.file('supabase/templates/' + name + '.html').text()
+    const links = html.match(/<a\b[^>]*\.TokenHash[^>]*>/g)
+    expect(links).toHaveLength(2)
+    for (const link of links) expect(link).toContain('disable-tracking="true"')
   }
 })
