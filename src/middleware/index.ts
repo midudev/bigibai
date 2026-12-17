@@ -88,6 +88,7 @@ function setSecurityHeaders(response: Response, url: URL) {
   if (SENSITIVE_PATH.test(url.pathname)) {
     response.headers.set('Cache-Control', 'private, no-store')
     response.headers.set('Referrer-Policy', 'no-referrer')
+    response.headers.set('X-Robots-Tag', 'noindex')
   } else if (!response.headers.has('Cache-Control')) {
     response.headers.set('Cache-Control', 'private, no-cache')
   }

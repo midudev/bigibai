@@ -1,7 +1,6 @@
 User-agent: *
 Allow: /
 Disallow: /admin
-Disallow: /dashboard
 Disallow: /api/admin/
 
 # Sitemap
