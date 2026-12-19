@@ -2,7 +2,7 @@
   "name": "bigibai",
   "type": "module",
   "version": "0.0.2",
-  "packageManager": "bun@1.4.3",
+  "packageManager": "bun@1.4.5",
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",
