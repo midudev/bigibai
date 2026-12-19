@@ -143,6 +143,17 @@ test('la política de scripts es la misma en SSR y estáticos y cubre los script
   }
 })
 
+test('ningún componente emite scripts inline ni Astro incrusta chunks JS en el HTML', async () => {
+  const glob = new Bun.Glob('src/**/*.astro')
+  for await (const file of glob.scan('.')) {
+    const content = await Bun.file(file).text()
+    expect(content).not.toMatch(/<script\b[^>]*\b(?:is:inline|define:vars)\b/)
+  }
+
+  const astroConfig = await Bun.file('astro.config.mjs').text()
+  expect(astroConfig).toContain('assetsInlineLimit')
+})
+
 const challenge = { success: true, hostname: 'www.bigibai.com', action: 'redeem_coupon' }
 
 test('Turnstile exige una respuesta válida para el dominio y la operación esperados', async () => {

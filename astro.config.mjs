@@ -55,6 +55,8 @@ export default defineConfig({
       },
     },
     build: {
+      // No incrustar scripts pequeños en el HTML: la CSP prohíbe scripts inline
+      assetsInlineLimit: (filePath) => (/\.[cm]?js$/.test(filePath) ? false : undefined),
       rolldownOptions: {
         output: {
           // three.js en su propio chunk: un cambio en el juego no obliga a volver a descargarlo

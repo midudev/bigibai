@@ -10,7 +10,13 @@ interface Props {
 const { day, title, unlockAt, serverNow } = Astro.props
 ---
 
-<div class="countdown-panel" role="timer" aria-label={`Cuenta atrás para la casilla ${day}`}>
+<div
+  class="countdown-panel"
+  role="timer"
+  aria-label={`Cuenta atrás para la casilla ${day}`}
+  data-unlock-at={unlockAt}
+  data-server-now={serverNow}
+>
   <p>La puerta se abre en</p>
   <span id="countdown">Calculando…</span>
   <p>El {day} de diciembre, a las 00:00 h (hora peninsular).</p>
@@ -39,46 +45,62 @@ const { day, title, unlockAt, serverNow } = Astro.props
   }
 </style>
 
-<script define:vars={{ unlockAt, serverNow }}>
-  const countdownElement = document.getElementById('countdown')
-  const targetTime = new Date(unlockAt).getTime()
+<script>
+  let interval: ReturnType<typeof setInterval> | undefined
 
-  // Contamos desde la hora del servidor para no depender del reloj del dispositivo
-  const clockOffset = new Date(serverNow).getTime() - Date.now()
-
-  let interval
-
-  const updateCountdown = () => {
-    // Con el ClientRouter el intervalo sobrevive a la navegación: paramos si ya no estamos aquí
-    if (!countdownElement?.isConnected) {
+  function initCountdown() {
+    if (interval !== undefined) {
       clearInterval(interval)
-      return
+      interval = undefined
     }
 
-    const diffMs = targetTime - (Date.now() + clockOffset)
+    const panel = document.querySelector<HTMLElement>('.countdown-panel[data-unlock-at]')
+    const countdownElement = panel?.querySelector<HTMLElement>('#countdown')
+    if (!panel || !countdownElement) return
 
-    if (diffMs <= 0) {
-      countdownElement.textContent = '00d 00h 00m 00s'
-      clearInterval(interval)
+    const { unlockAt, serverNow } = panel.dataset
+    if (!unlockAt || !serverNow) return
 
-      // La casilla ya se ha desbloqueado: recargamos para que el servidor la sirva
-      location.reload()
-      return
+    const targetTime = new Date(unlockAt).getTime()
+    // Contamos desde la hora del servidor para no depender del reloj del dispositivo
+    const clockOffset = new Date(serverNow).getTime() - Date.now()
+
+    const updateCountdown = () => {
+      // Con el ClientRouter el intervalo sobrevive a la navegación: paramos si ya no estamos aquí
+      if (!countdownElement.isConnected) {
+        clearInterval(interval)
+        interval = undefined
+        return
+      }
+
+      const diffMs = targetTime - (Date.now() + clockOffset)
+
+      if (diffMs <= 0) {
+        countdownElement.textContent = '00d 00h 00m 00s'
+        clearInterval(interval)
+        interval = undefined
+
+        // La casilla ya se ha desbloqueado: recargamos para que el servidor la sirva
+        location.reload()
+        return
+      }
+
+      const seconds = Math.floor(diffMs / 1000)
+      const days = Math.floor(seconds / 86400)
+      const hours = Math.floor((seconds % 86400) / 3600)
+      const minutes = Math.floor((seconds % 3600) / 60)
+      const secs = seconds % 60
+
+      countdownElement.textContent = `${days}d ${hours
+        .toString()
+        .padStart(2, '0')}h ${minutes.toString().padStart(2, '0')}m ${secs
+        .toString()
+        .padStart(2, '0')}s`
     }
 
-    const seconds = Math.floor(diffMs / 1000)
-    const days = Math.floor(seconds / 86400)
-    const hours = Math.floor((seconds % 86400) / 3600)
-    const minutes = Math.floor((seconds % 3600) / 60)
-    const secs = seconds % 60
-
-    countdownElement.textContent = `${days}d ${hours
-      .toString()
-      .padStart(2, '0')}h ${minutes.toString().padStart(2, '0')}m ${secs
-      .toString()
-      .padStart(2, '0')}s`
+    interval = setInterval(updateCountdown, 1000)
+    updateCountdown()
   }
 
-  interval = setInterval(updateCountdown, 1000)
-  updateCountdown()
+  document.addEventListener('astro:page-load', initCountdown)
 </script>

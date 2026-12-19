@@ -215,7 +215,6 @@ let cachedDirectory: DirectorySnapshot | null = null
 let cachedDirectoryAt = 0
 let cachedOnlineTotal: number | null = null
 let cachedOnlineAt = 0
-let pendingOnlineTotal: Promise<number> | null = null
 
 async function getDirectorySnapshot(env: Env, force = false): Promise<DirectorySnapshot | null> {
   const now = Date.now()
@@ -241,7 +240,7 @@ async function getDirectorySnapshot(env: Env, force = false): Promise<DirectoryS
   }
 }
 
-// Conteo global cacheado en memoria por isolate y coalescido ante ráfagas simultáneas
+// Conteo global cacheado en memoria por isolate (sin compartir promesas de I/O entre peticiones)
 async function getOnlineTotal(env: Env): Promise<number> {
   const now = Date.now()
   if (cachedOnlineTotal !== null && now - cachedOnlineAt < ONLINE_CACHE_MS) {
@@ -252,26 +251,19 @@ async function getOnlineTotal(env: Env): Promise<number> {
     cachedOnlineAt = cachedDirectoryAt
     return cachedDirectory.total
   }
-  if (pendingOnlineTotal) return pendingOnlineTotal
 
-  pendingOnlineTotal = (async () => {
-    try {
-      const dir = env.HUB_DIRECTORY.get(env.HUB_DIRECTORY.idFromName('global'))
-      const res = await dir.fetch(new Request('https://directory/online'))
-      if (!res.ok) return cachedOnlineTotal ?? 0
-      const data = (await res.json()) as { total?: number }
-      const total = Math.max(0, Math.floor(Number(data.total) || 0))
-      cachedOnlineTotal = total
-      cachedOnlineAt = Date.now()
-      return total
-    } catch {
-      return cachedOnlineTotal ?? 0
-    } finally {
-      pendingOnlineTotal = null
-    }
-  })()
-
-  return pendingOnlineTotal
+  try {
+    const dir = env.HUB_DIRECTORY.get(env.HUB_DIRECTORY.idFromName('global'))
+    const res = await dir.fetch(new Request('https://directory/online'))
+    if (!res.ok) return cachedOnlineTotal ?? 0
+    const data = (await res.json()) as { total?: number }
+    const total = Math.max(0, Math.floor(Number(data.total) || 0))
+    cachedOnlineTotal = total
+    cachedOnlineAt = Date.now()
+    return total
+  } catch {
+    return cachedOnlineTotal ?? 0
+  }
 }
 
 function rejectAllFull(): Response {
@@ -409,13 +401,20 @@ export default {
       const cache = getDefaultCache()
       const cacheKey = new Request(ONLINE_CACHE_KEY, { method: 'GET' })
       if (cache) {
-        const hit = await cache.match(cacheKey)
-        if (hit) {
-          const headers = new Headers(hit.headers)
-          if (corsHeader) headers.set('access-control-allow-origin', corsHeader)
-          if (origin) headers.set('vary', 'Origin')
-          return new Response(request.method === 'HEAD' ? null : hit.body, { status: hit.status, headers })
-        }
+        try {
+          const hit = await cache.match(cacheKey)
+          if (hit) {
+            const headers = new Headers(hit.headers)
+            if (corsHeader) headers.set('access-control-allow-origin', corsHeader)
+            if (origin) headers.set('vary', 'Origin')
+            if (request.method === 'HEAD') {
+              const cancel = hit.body?.cancel().catch(() => {})
+              if (cancel && ctx) ctx.waitUntil(cancel)
+              return new Response(null, { status: hit.status, headers })
+            }
+            return new Response(hit.body, { status: hit.status, headers })
+          }
+        } catch {}
       }
 
       const total = await getOnlineTotal(env)
@@ -426,7 +425,7 @@ export default {
       }
       if (cache) {
         const toCache = new Response(body, { headers: edgeHeaders })
-        const putPromise = cache.put(cacheKey, toCache)
+        const putPromise = cache.put(cacheKey, toCache).catch(() => {})
         if (ctx) ctx.waitUntil(putPromise)
         else await putPromise
       }
