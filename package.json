@@ -32,7 +32,7 @@
     "@cloudflare/vite-plugin": "^2.0.3",
     "@types/canvas-confetti": "1.9.0",
     "@types/three": "^0.187.0",
-    "cf": "^1.1.0",
+    "cf": "^1.2.0",
     "typescript": "7.0.2"
   }
 }
