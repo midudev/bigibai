@@ -441,7 +441,11 @@ const hasInitialDoor = Astro.url.searchParams.has('puerta')
           <h2 id="prize-title" data-prize-title></h2>
           <a class="prize-more" data-prize-more target="_blank" rel="noopener">Ver más info</a>
           <div class="prize-locked" data-prize-locked>
-            <p>Registra el código de tu calendario para descubrir qué se sortea en esta casilla.</p>
+            <p>
+              {canRegister
+                ? 'Registra el código de tu calendario para descubrir qué se sortea en esta casilla.'
+                : 'El detalle de los premios es para quienes registraron su calendario durante el plazo de participación.'}
+            </p>
             {canRegister && (
               <a class="pixel-btn" href={user ? '/dashboard' : '/registro'}>
                 Registrar mi calendario

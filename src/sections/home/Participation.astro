@@ -9,6 +9,7 @@ interface Props {
 }
 const { isLoggedIn } = Astro.props
 const phase = getCampaignPhase(Astro.locals.now)
+const hasEnded = phase === 'closed' || phase === 'winners'
 
 // Chocolatinas que salen de la casilla en la ilustración del tercer paso
 const doorChocolates = [
@@ -105,8 +106,12 @@ const doorChocolates = [
         </div>
         <span class="step-number">02</span>
       </div>
-      <h3>Registra tu código</h3>
-      <p>Inicia sesión e introduce el código de tu calendario para participar en los sorteos.</p>
+      <h3>{hasEnded ? 'Registro finalizado' : 'Registra tu código'}</h3>
+      <p>
+        {hasEnded
+          ? 'Los códigos registrados dentro del plazo participan en los sorteos.'
+          : 'Inicia sesión e introduce el código de tu calendario para participar en los sorteos.'}
+      </p>
       {phase === 'registration' ? (
         <a class="step-link" href={isLoggedIn ? '/dashboard' : '/registro'}>
           Registrar mi código

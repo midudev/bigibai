@@ -23,7 +23,11 @@ const accountEmail = Astro.locals.user?.email
     size="page"
     class="account-intro"
     title="Tus participaciones, en un vistazo"
-    description="Registra tus calendarios, consulta tus participaciones y sigue descubriendo el universo de Big Ibai."
+    description={
+      phase === 'registration'
+        ? 'Registra tus calendarios, consulta tus participaciones y sigue descubriendo el universo de Big Ibai.'
+        : 'Consulta tus participaciones y sigue descubriendo el universo de Big Ibai.'
+    }
   />
   <TicketContainer totalCoupons={totalCoupons} />
 </header>

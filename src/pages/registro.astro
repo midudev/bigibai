@@ -7,13 +7,19 @@ import GoogleIcon from '@/icons/google.svg'
 import Field from '@/components/ui/Field.astro'
 import Notice from '@/components/ui/Notice.astro'
 import { CAMPAIGN } from '@/data/campaign'
+import { getCampaignPhase } from '@/utils/campaign'
 const user = Astro.locals.user
 if (user) return Astro.redirect('/dashboard')
+const canRegister = getCampaignPhase(Astro.locals.now) === 'registration'
 ---
 
 <PageLayout
   title="Registro e inicio de sesión | Big Ibai"
-  description="Entra o crea tu cuenta en Big Ibai para registrar el código de tu calendario de Adviento y participar en los sorteos de cada casilla."
+  description={
+    canRegister
+      ? 'Entra o crea tu cuenta en Big Ibai para registrar el código de tu calendario de Adviento y participar en los sorteos de cada casilla.'
+      : 'Entra en tu cuenta de Big Ibai para consultar tus participaciones en los sorteos del calendario de Adviento y tus logros.'
+  }
   participationCount={0}
 >
   <div class="login-layout">
@@ -23,7 +29,11 @@ if (user) return Astro.redirect('/dashboard')
         size="page"
         eyebrow="Tu rincón en la fábrica"
         title="La ilusión empieza por aquí."
-        description="Inicia sesión para registrar tu calendario, consultar tus participaciones y guardar tus logros."
+        description={
+          canRegister
+            ? 'Inicia sesión para registrar tu calendario, consultar tus participaciones y guardar tus logros.'
+            : 'Inicia sesión para consultar tus participaciones y guardar tus logros.'
+        }
       />
       <img
         src="/2026/fabrica-small.webp"
