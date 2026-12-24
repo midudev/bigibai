@@ -21,8 +21,8 @@ const image = featured ? `/2026/chocolates/large/${day}.webp` : `/2026/chocolate
       alt=""
       width="240"
       height="400"
-      loading={featured ? 'eager' : 'lazy'}
-      fetchpriority={featured ? 'high' : undefined}
+      loading="eager"
+      fetchpriority={featured ? 'high' : 'low'}
       decoding="async"
     />
     <span class="ticket-day"><span class="sr-only">Casilla </span>{day}</span>
