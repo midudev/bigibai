@@ -19,8 +19,8 @@ export const CAMPAIGN = {
   registrationOpensAt: '2026-10-22T00:00:00+02:00' as string | null,
   registrationClosesAt: '2026-12-23T23:59:59+01:00' as string | null,
 
-  // Las bases legales los publican el 24/12/2026 a las 19:00: '2026-12-24T19:00:00+01:00'
-  winnersPublishedAt: null as string | null,
+  // Hora de publicación fijada en las bases legales 2026
+  winnersPublishedAt: '2026-12-24T19:00:00+01:00' as string | null,
 
   // Fecha a partir de la cual se apaga la experiencia (casillas y juegos).
   // También se puede apagar en cualquier momento con EXPERIENCE_ENABLED=false.

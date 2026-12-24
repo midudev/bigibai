@@ -34,8 +34,15 @@ import { CAMPAIGN } from '@/data/campaign'
   }
 </style>
 <script>
+  const SEEN_KEY = 'ganadores-2026-vistos'
+
   document.addEventListener('astro:page-load', () => {
     const modal = document.querySelector<HTMLDialogElement>('#winners-modal')
-    if (modal && location.pathname !== '/ganadores' && !modal.open) modal.showModal()
+    if (!modal) return
+    try {
+      if (localStorage.getItem(SEEN_KEY)) return
+      localStorage.setItem(SEEN_KEY, '1')
+    } catch {}
+    if (location.pathname !== '/ganadores' && !modal.open) modal.showModal()
   })
 </script>

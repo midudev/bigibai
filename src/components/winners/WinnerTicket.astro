@@ -1,0 +1,210 @@
+---
+import type { Winner } from '@/data/winners'
+
+interface Props extends Winner {
+  prize: string
+  category?: string
+  featured?: boolean
+}
+const { day, prize, name, email, category, featured = false } = Astro.props
+const [, start, hidden, end, domain] = /^([^*]+)(\*+)([^*@]+)@(.+)$/.exec(email)!
+const isWide = day === 4 || day === 5
+const image = featured ? `/2026/chocolates/large/${day}.webp` : `/2026/chocolates/${day}.webp`
+---
+
+<article class:list={['ticket', { 'ticket--featured': featured }]}>
+  <span class="ticket-paper" aria-hidden="true"></span>
+  <div class="ticket-stub">
+    <img
+      class:list={{ 'is-wide': isWide }}
+      src={image}
+      alt=""
+      width="240"
+      height="400"
+      loading={featured ? 'eager' : 'lazy'}
+      fetchpriority={featured ? 'high' : undefined}
+      decoding="async"
+    />
+    <span class="ticket-day"><span class="sr-only">Casilla </span>{day}</span>
+  </div>
+  <div class="ticket-body">
+    {category && <p class="ticket-category">{category}</p>}
+    <p class="ticket-prize">{prize}</p>
+    <h2 class="ticket-name">{name ?? 'Identidad secreta'}</h2>
+    <p class="ticket-email">
+      <span class="sr-only">{`Su correo empieza por ${start}, termina en ${end} y es de ${domain}`}</span>
+      <span class="ticket-local" aria-hidden="true">
+        {start}<span class="ticket-chocolate" style={`--pieces: ${hidden.length}`}></span>{end}
+      </span>
+      <span aria-hidden="true">@{domain}</span>
+    </p>
+  </div>
+</article>
+
+<style>
+  .ticket {
+    --stub: 112px;
+    --notch: 9px;
+    position: relative;
+    display: grid;
+    grid-template-columns: var(--stub) minmax(0, 1fr);
+    height: 100%;
+    min-height: 148px;
+    color: var(--brand-ink);
+    filter: drop-shadow(0 12px 14px #00082580);
+  }
+  .ticket-paper {
+    position: absolute;
+    inset: 0;
+    border-radius: 12px;
+    background:
+      radial-gradient(ellipse at 50% 40%, #ffe7ad, #d99a3a 58%, #7a430d) left / var(--stub) 100% no-repeat,
+      url('/gold-texture.webp') center / cover,
+      var(--brand-accent);
+    mask:
+      radial-gradient(circle at var(--stub) 0, #0000 var(--notch), #000 calc(var(--notch) + 0.5px)) top /
+        100% 51% no-repeat,
+      radial-gradient(circle at var(--stub) 100%, #0000 var(--notch), #000 calc(var(--notch) + 0.5px))
+        bottom / 100% 51% no-repeat;
+  }
+  .ticket-paper::after {
+    content: '';
+    position: absolute;
+    inset: 14px auto 14px var(--stub);
+    border-left: 2px dashed color-mix(in srgb, var(--brand-ink) 45%, transparent);
+    translate: -1px 0;
+  }
+  .ticket-stub {
+    position: relative;
+  }
+  .ticket-stub img {
+    position: absolute;
+    bottom: 8px;
+    left: 50%;
+    width: calc(100% - 18px);
+    max-width: none;
+    height: calc(100% + 16px);
+    object-fit: contain;
+    object-position: center bottom;
+    translate: -50% 0;
+    transform-origin: 50% 100%;
+    filter: drop-shadow(0 4px 4px #4a2500b3);
+    transition: scale 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+  .ticket-stub img.is-wide {
+    object-position: center 42%;
+  }
+  .ticket-day {
+    position: absolute;
+    bottom: 8px;
+    left: 8px;
+    display: grid;
+    place-items: center;
+    min-width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background: var(--brand-ink);
+    color: var(--brand-accent);
+    font-family: var(--font-display);
+    font-size: 17px;
+    line-height: 1;
+  }
+  .ticket-body {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-width: 0;
+    padding: 16px 16px 16px 22px;
+  }
+  .ticket-category {
+    font-size: 13px;
+    font-weight: bold;
+  }
+  .ticket-prize {
+    font-size: 14px;
+    font-weight: bold;
+    line-height: 1.35;
+    text-wrap: balance;
+  }
+  .ticket-name {
+    margin: 8px 0 7px;
+    font-size: 27px;
+    line-height: 1.05;
+    text-wrap: balance;
+  }
+  .ticket-email {
+    display: flex;
+    flex-wrap: wrap;
+    font-size: 14px;
+    font-weight: bold;
+    line-height: 1.45;
+  }
+  .ticket-local {
+    display: flex;
+    align-items: center;
+    max-width: 100%;
+    white-space: nowrap;
+  }
+  .ticket-chocolate {
+    --piece: 9px;
+    flex-shrink: 1;
+    width: calc(var(--pieces) * var(--piece));
+    min-width: 0;
+    height: 1.05em;
+    margin-inline: 2px;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 30' preserveAspectRatio='none'%3E%3Crect width='18' height='30' fill='%234a2410'/%3E%3Crect x='1.5' y='1.5' width='15' height='27' rx='3' fill='%237b3f1d'/%3E%3Crect x='4.5' y='5' width='9' height='20' rx='2' fill='%239a5528'/%3E%3Cpath d='M5 6h8' stroke='%23c98a58' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E")
+      0 0 / calc(100% / var(--pieces)) 100%;
+    border-radius: 3px;
+  }
+
+  .ticket--featured {
+    --stub: clamp(118px, 34%, 210px);
+    --notch: 13px;
+    min-height: clamp(210px, 24vw, 290px);
+  }
+  .ticket--featured .ticket-paper {
+    border-radius: 18px;
+  }
+  .ticket--featured .ticket-stub img {
+    width: calc(100% - 12px);
+    height: calc(100% + 44px);
+    bottom: 12px;
+  }
+  .ticket--featured .ticket-day {
+    bottom: 12px;
+    left: 12px;
+    min-width: 52px;
+    height: 52px;
+    font-size: 26px;
+  }
+  .ticket--featured .ticket-body {
+    padding: 24px clamp(16px, 2.4vw, 32px) 24px clamp(22px, 2.8vw, 38px);
+  }
+  .ticket--featured .ticket-prize {
+    margin-top: 4px;
+    font-size: clamp(16px, 1.6vw, 20px);
+  }
+  .ticket--featured .ticket-name {
+    margin-block: 14px 12px;
+    font-size: clamp(32px, 4vw, 52px);
+    line-height: 1;
+  }
+  .ticket--featured .ticket-email {
+    font-size: clamp(14px, 1.3vw, 17px);
+  }
+  .ticket--featured .ticket-chocolate {
+    --piece: 11px;
+  }
+
+  @media (hover: hover) {
+    .ticket:hover .ticket-stub img {
+      scale: 1.08;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ticket-stub img {
+      transition: none;
+    }
+  }
+</style>

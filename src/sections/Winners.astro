@@ -1,0 +1,205 @@
+---
+import WinnerTicket from '@/components/winners/WinnerTicket.astro'
+import Badge from '@/components/ui/Badge.astro'
+import SectionHeading from '@/components/ui/SectionHeading.astro'
+import { CAMPAIGN } from '@/data/campaign'
+import { winners2026 } from '@/data/winners-2026'
+import { getPrize } from '@/services/prizes'
+
+interface Props {
+  preview?: boolean
+}
+const { preview = false } = Astro.props
+
+const tickets = winners2026.map((winner) => {
+  const { title, category } = getPrize(winner.day)!
+  return { ...winner, prize: title, category }
+})
+const legendary = tickets.at(-1)!
+---
+
+<winners-reveal>
+  <header class="winners-hero">
+    <div class="winners-copy">
+      {preview && <Badge tone="warning">Vista previa: aún no es pública</Badge>}
+      <SectionHeading
+        as="h1"
+        size="page"
+        title={`Los 24 billetes dorados de ${CAMPAIGN.name} ya tienen dueño`}
+        description="El sorteo se celebró ante notario el 24 de diciembre. Por privacidad, los apellidos van en iniciales y parte del correo está tapada con chocolate, pero si has ganado te vas a reconocer."
+      />
+      <p class="winners-hint">
+        Donde pone «Identidad secreta» no tenemos el nombre de quien ha ganado. Fíjate en el correo.
+      </p>
+    </div>
+    <div class="winners-legendary">
+      <span class="winners-rays" aria-hidden="true"></span>
+      <WinnerTicket {...legendary} featured />
+    </div>
+  </header>
+
+  <ol class="winners-grid">
+    {tickets.slice(0, -1).map(({ category, ...ticket }) => (
+      <li>
+        <WinnerTicket {...ticket} />
+      </li>
+    ))}
+    <li class="winners-next">
+      <h2>¿Has visto tu correo?</h2>
+      <p>
+        Te escribiremos a esa dirección para darte el premio. Guarda la casilla con tu código hasta el 30 de
+        enero de 2027, porque podemos pedírtela.
+      </p>
+      <p>
+        ¿Dudas? <a href="mailto:sorteo@bigibai.com">sorteo@bigibai.com</a>
+      </p>
+    </li>
+  </ol>
+</winners-reveal>
+
+<style>
+  winners-reveal {
+    display: block;
+  }
+  .winners-hero {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    gap: clamp(32px, 5vw, 72px);
+    align-items: center;
+    margin-bottom: clamp(64px, 8vw, 104px);
+  }
+  .winners-copy :global(.ui-badge) {
+    margin-bottom: 18px;
+  }
+  .winners-hint {
+    max-width: 52ch;
+    margin-top: 16px;
+    color: var(--text-muted);
+    font-size: 14px;
+    line-height: 1.65;
+    text-wrap: pretty;
+  }
+  .winners-legendary {
+    position: relative;
+    rotate: -2deg;
+  }
+  .winners-legendary > :global(.ticket) {
+    height: auto;
+  }
+  .winners-rays {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 130%;
+    aspect-ratio: 1;
+    background: repeating-conic-gradient(#f8b13230 0deg 8deg, transparent 8deg 22.5deg);
+    mask: radial-gradient(closest-side, #000 25%, transparent);
+    translate: -50% -50%;
+    pointer-events: none;
+  }
+
+  .winners-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 40px 24px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .winners-next {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 8px;
+    color: var(--text-copy);
+    font-size: 14px;
+    line-height: 1.55;
+  }
+  .winners-next h2 {
+    color: var(--text-heading);
+    font-size: 22px;
+    line-height: 1.15;
+  }
+  .winners-next a {
+    color: var(--brand-accent);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .winners-legendary :global(.ticket-paper),
+    .winners-legendary :global(.ticket-body) {
+      animation: ticket-out 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.45s both;
+    }
+    .winners-legendary :global(.ticket-stub) {
+      z-index: 1;
+      animation: figure-in 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+    }
+    .winners-rays {
+      animation: rays-in 0.8s ease-out 0.9s both;
+    }
+  }
+  @keyframes ticket-out {
+    from {
+      clip-path: inset(-60px 100% -60px 0);
+      translate: 12% 0;
+    }
+    to {
+      clip-path: inset(-60px -20px -60px 0);
+    }
+  }
+  @keyframes figure-in {
+    from {
+      opacity: 0;
+      scale: 0.7;
+    }
+  }
+  @keyframes rays-in {
+    from {
+      opacity: 0;
+      scale: 0.6;
+    }
+  }
+
+  @media (max-width: 1080px) {
+    .winners-hero {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 72px;
+    }
+    .winners-legendary {
+      width: min(100%, 620px);
+      margin-inline: auto;
+    }
+    .winners-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 720px) {
+    .winners-grid {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 34px;
+    }
+    .winners-next {
+      margin-top: 4px;
+    }
+  }
+</style>
+
+<script>
+  class WinnersReveal extends HTMLElement {
+    timer = 0
+
+    connectedCallback() {
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
+      this.timer = window.setTimeout(async () => {
+        const { throwConfetti } = await import('@/utils/confetti')
+        if (this.isConnected) throwConfetti()
+      }, 1000)
+    }
+
+    disconnectedCallback() {
+      clearTimeout(this.timer)
+    }
+  }
+  if (!customElements.get('winners-reveal')) customElements.define('winners-reveal', WinnersReveal)
+</script>

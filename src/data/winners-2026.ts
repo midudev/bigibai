@@ -1,0 +1,28 @@
+import type { Winner } from '@/data/winners'
+
+export const winners2026: Winner[] = [
+  { day: 1, email: 'q******b@gmail.com', name: 'Quique N.' },
+  { day: 2, email: 'ya*********9@gmail.com', name: 'Yannick V.' },
+  { day: 3, email: 'ma************13@gmail.com', name: null },
+  { day: 4, email: 'lm********j@gmail.com', name: 'Lourdes M.' },
+  { day: 5, email: 'to*********5@gmail.com', name: 'Luis T.' },
+  { day: 6, email: 'zu********d@gmail.com', name: 'Diego A.' },
+  { day: 7, email: 'ro*********************a@gmail.com', name: 'Roger R.' },
+  { day: 8, email: 'ik************t@gmail.com', name: 'Jon E. G.' },
+  { day: 9, email: 'x*****3@gmail.com', name: 'Jordi S.' },
+  { day: 10, email: 'al*********************n@gmail.com', name: 'Alen M. H.' },
+  { day: 11, email: 'pa************n@gmail.com', name: 'Pablo G. S.' },
+  { day: 12, email: 'ca**********i@gmail.com', name: 'Carla P.' },
+  { day: 13, email: 'ra*********86@gmail.com', name: null },
+  { day: 14, email: 'jo****************8@gmail.com', name: 'Jose R. S.' },
+  { day: 15, email: 'ai************25@gmail.com', name: null },
+  { day: 16, email: 'd*******a@gmail.com', name: 'Diego C.' },
+  { day: 17, email: 'ev*********a@gmail.com', name: 'Eva U. M.' },
+  { day: 18, email: 'al*********1@gmail.com', name: 'Alejandro T.' },
+  { day: 19, email: 'ch*************6@gmail.com', name: 'Chencho P.' },
+  { day: 20, email: 'ma***************do@outlook.com', name: null },
+  { day: 21, email: 'ca********on@gmail.com', name: null },
+  { day: 22, email: 'ju*********to@outlook.es', name: null },
+  { day: 23, email: 'ar**********5@gmail.com', name: 'Araceli S.' },
+  { day: 24, email: 'jo********************2@gmail.com', name: 'Jose Luis M. S.' },
+]

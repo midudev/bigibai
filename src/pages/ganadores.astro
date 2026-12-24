@@ -3,11 +3,15 @@ import PageLayout from '@/layouts/PageLayout.astro'
 import SectionHeading from '@/components/ui/SectionHeading.astro'
 import WinnerCard from '@/components/ui/WinnerCard.astro'
 import Notice from '@/components/ui/Notice.astro'
+import Winners from '@/sections/Winners.astro'
 import { CAMPAIGN } from '@/data/campaign'
 import { cells } from '@/data/days-data'
 import { winners, WINNERS_YEAR } from '@/data/winners'
+import { getCampaignPhase } from '@/utils/campaign'
 
-const isArchive = WINNERS_YEAR !== CAMPAIGN.year
+const published = getCampaignPhase(Astro.locals.now) === 'winners'
+const showWinners = published || Astro.locals.adminVerified || import.meta.env.DEV
+const year = showWinners ? CAMPAIGN.year : WINNERS_YEAR
 const winnersData = cells.map((cell) => {
   const winner = winners.find((w) => w.day === cell.day)
   return {
@@ -19,31 +23,33 @@ const winnersData = cells.map((cell) => {
 ---
 
 <PageLayout
-  title={`Ganadores de ${WINNERS_YEAR} | Big Ibai`}
-  description={`Consulta los ganadores de los sorteos del calendario de Adviento Big Ibai ${WINNERS_YEAR}, casilla a casilla.`}
+  title={`Ganadores de ${year} | Big Ibai`}
+  description={`Consulta los ganadores de los sorteos del calendario de Adviento Big Ibai ${year}, casilla a casilla.`}
 >
-  <SectionHeading
-    as="h1"
-    size="page"
-    eyebrow={`Edición ${WINNERS_YEAR}`}
-    title="La ilusión ya tiene ganadores."
-    description="Consulta quién ganó cada uno de los sorteos del calendario de Adviento de esta edición."
-  />
-  <Notice class="winners-notice">
-    {isArchive
-      ? `Estos son los ganadores de la edición ${WINNERS_YEAR}. Los ganadores de ${CAMPAIGN.name} se publicarán tras el sorteo de esta edición.`
-      : 'Contactaremos con los ganadores por correo electrónico para coordinar la entrega de los premios.'}
-  </Notice>
-  <div class="winners-grid">
-    {winnersData.map((data) => (
-      <WinnerCard
-        day={data.day}
-        prize={data.gameData?.prize || 'Premio sorpresa'}
-        name={data.winnerName}
-        email={data.winnerEmail}
+  {showWinners ? <Winners preview={!published} /> : (
+    <Fragment>
+      <SectionHeading
+        as="h1"
+        size="page"
+        eyebrow={`Edición ${WINNERS_YEAR}`}
+        title="La ilusión ya tiene ganadores."
+        description="Consulta quién ganó cada uno de los sorteos del calendario de Adviento de esta edición."
       />
-    ))}
-  </div>
+      <Notice class="winners-notice">
+        {`Estos son los ganadores de la edición ${WINNERS_YEAR}. Los ganadores de ${CAMPAIGN.name} se publicarán tras el sorteo de esta edición.`}
+      </Notice>
+      <div class="winners-grid">
+        {winnersData.map((data) => (
+          <WinnerCard
+            day={data.day}
+            prize={data.gameData?.prize || 'Premio sorpresa'}
+            name={data.winnerName}
+            email={data.winnerEmail}
+          />
+        ))}
+      </div>
+    </Fragment>
+  )}
 </PageLayout>
 <style>
   .winners-notice {

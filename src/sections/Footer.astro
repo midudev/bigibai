@@ -2,6 +2,10 @@
 import { CAMPAIGN } from '@/data/campaign'
 import { WINNERS_YEAR } from '@/data/winners'
 import BrandLogo from '@/components/ui/BrandLogo.astro'
+import { getCampaignPhase } from '@/utils/campaign'
+
+const { now = new Date() } = Astro.locals
+const winnersYear = getCampaignPhase(now) === 'winners' ? CAMPAIGN.year : WINNERS_YEAR
 ---
 
 <footer class="campaign-footer">
@@ -10,7 +14,7 @@ import BrandLogo from '@/components/ui/BrandLogo.astro'
       <BrandLogo variant="factory" width={170} />
     </a>
     <nav aria-label="Enlaces del pie">
-      <a href="/ganadores">Ganadores {WINNERS_YEAR}</a>
+      <a href="/ganadores">Ganadores {winnersYear}</a>
       <a href="/privacidad">Privacidad</a>
       <a href="/aviso-legal">Aviso legal</a>
       <a href="/bases-legales">Bases legales</a>

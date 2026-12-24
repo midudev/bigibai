@@ -4,7 +4,7 @@ export const WINNERS_YEAR = 2025
 export interface Winner {
   day: number
   email: string
-  name: string
+  name: string | null
 }
 
 export const winners: Winner[] = [
