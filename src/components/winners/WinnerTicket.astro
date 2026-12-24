@@ -19,10 +19,10 @@ const image = featured ? `/2026/chocolates/large/${day}.webp` : `/2026/chocolate
       class:list={{ 'is-wide': isWide }}
       src={image}
       alt=""
-      width="240"
-      height="400"
-      loading="eager"
-      fetchpriority={featured ? 'high' : 'low'}
+      width="94"
+      height="164"
+      loading={featured ? 'eager' : 'lazy'}
+      fetchpriority={featured ? 'high' : undefined}
       decoding="async"
     />
     <span class="ticket-day"><span class="sr-only">Casilla </span>{day}</span>
