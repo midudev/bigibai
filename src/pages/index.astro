@@ -22,12 +22,17 @@ if (user) {
 
 <Layout
   participationCount={totalCoupons}
-  title="Big Ibai 2026 y la fábrica de regalos | Calendario de Adviento"
-  description="Big Ibai 2026 y la fábrica de regalos: el nuevo calendario de Adviento de Ibai con 24 chocolatinas, 24 premios en sorteo y un juego nuevo cada día de diciembre."
+  title="Big Ibai 2026: ganadores y premios del calendario"
+  description="El calendario de Adviento de Big Ibai 2026 reunió 24 premios y un juego por día. Consulta los ganadores del sorteo y repasa la fábrica de regalos."
 >
   <main id="main-content" tabindex="-1">
     <Hero isLoggedIn={!!user} participationCount={totalCoupons} />
 
+    <section class="mx-auto max-w-2xl px-5 py-8 text-center">
+      <h2 class="mb-3 text-2xl font-bold">Ganadores de Big Ibai 2026</h2>
+      <p>La fábrica de regalos escondía 24 premios, uno por cada casilla del calendario. El plazo para registrar los calendarios terminó el 23 de diciembre.</p>
+      <a class="underline" href="/ganadores">Consultar los ganadores del sorteo</a>
+    </section>
     <Arcade isLoggedIn={!!user} {userAchievements} />
   </main>
 </Layout>

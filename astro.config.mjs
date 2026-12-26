@@ -19,7 +19,7 @@ export default defineConfig({
   integrations: [
     sitemap({
       // Las páginas privadas llevan noindex
-      filter: (page) => !/^\/(admin|dashboard)\/?$/.test(new URL(page).pathname),
+      filter: (page) => !/^\/(admin|dashboard|auth\/confirmar)\/?$/.test(new URL(page).pathname),
       // Mismas URLs que el canonical: sin barra final
       serialize(item) {
         const url = new URL(item.url)
